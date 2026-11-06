@@ -1,12 +1,18 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
+import { useFrame } from "@react-three/fiber";
 import { Html, Line } from "@react-three/drei";
 import { useEditorStore } from "@/store/editor";
 import {
   compileWall,
+  computeWallVisibility,
   extractFloorPolygon,
+  metersToMm,
+  triangulatePolygon,
+  triangulatePolygonFan,
+  type WallVisibilityState,
   getDoorSwingGeometry,
   getRoomArchitecture,
   getWallRenderTransform,
@@ -62,6 +68,7 @@ export function RoomShell({ room, cabinets }: Props) {
   );
 
   const architecture = useMemo(() => getRoomArchitecture(room), [room]);
+  const wallVisibility = useWallVisibility(architecture.walls);
 
   const wMm = Number(room.width);
   const hMm = Number(room.height);
@@ -122,10 +129,13 @@ export function RoomShell({ room, cabinets }: Props) {
         />
       )}
 
-      {/* Walls — one WallGroup per architectural wall. */}
-      {architecture.walls.map((wall) => (
-        <WallGroup key={wall.id} wall={wall} />
-      ))}
+      {/* Walls — one WallGroup per architectural wall. Occluding walls
+          fade / hide per the workspace wall-visibility preference. */}
+      {architecture.walls.map((wall) =>
+        wallVisibility[wall.id] === "hidden" ? null : (
+          <WallGroup key={wall.id} wall={wall} faded={wallVisibility[wall.id] === "faded"} />
+        ),
+      )}
 
       {/* Ceiling — hidden by default so the camera can look inside. */}
       {ceilingVisibility === "visible" && floorPolygon && (
@@ -211,36 +221,46 @@ function PolygonSlab({
   faceUp: boolean;
 }) {
   // Geometry contract:
-  //   · Input polygon vertices are in world XZ (mm), CCW.
-  //   · ShapeGeometry lives in the shape's local XY plane at Z = 0
-  //     and hardcodes vertex normals to local +Z regardless of winding.
-  //   · Mesh rotation +π/2 around world X sends local (X, Y, 0) →
-  //     world (X, 0, Y) — polygon Z lands on world Z verbatim.
-  //     (The earlier -π/2 rotation mirrored the polygon across Z=0.)
-  const shape = useMemo(() => {
-    const s = new THREE.Shape();
-    const pts = polygon.pointsMm;
-    if (pts.length < 3) return s;
-    s.moveTo(mmToMeters(pts[0]!.x), mmToMeters(pts[0]!.z));
-    for (let i = 1; i < pts.length; i++) {
-      s.lineTo(mmToMeters(pts[i]!.x), mmToMeters(pts[i]!.z));
+  //   · Polygon vertices are world XZ (mm), any simple shape — convex,
+  //     L, U, arbitrary concave. Triangulated by the SHARED deterministic
+  //     ear-clipping (`triangulatePolygon`), the same math the tests pin.
+  //   · Built directly in world XZ at y = 0 (no mesh rotation). Explicit
+  //     normals: +Y for the floor, −Y for the ceiling; triangle order is
+  //     chosen so the geometric normal agrees.
+  //   · UVs are world XZ in meters — identical tiling to the previous
+  //     ShapeGeometry path (shape coords were meters too).
+  //   · A self-intersecting footprint has no triangulation; we fall back
+  //     to the legacy fan so something renders while validation warns.
+  const geometry = useMemo(() => {
+    const tris = triangulatePolygon(polygon);
+    const use = tris.length > 0 ? tris : triangulatePolygonFan(polygon);
+    const pos: number[] = [];
+    const nrm: number[] = [];
+    const uv: number[] = [];
+    const ny = faceUp ? 1 : -1;
+    for (const [a, b, c] of use) {
+      // Shared triangles are CCW in XZ (orient > 0) ⇒ geometric normal −Y.
+      const ordered = faceUp ? [a, c, b] : [a, b, c];
+      for (const p of ordered) {
+        const x = mmToMeters(p.x);
+        const z = mmToMeters(p.z);
+        pos.push(x, 0, z);
+        nrm.push(0, ny, 0);
+        uv.push(x, z);
+      }
     }
-    s.closePath();
-    return s;
-  }, [polygon]);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute("normal", new THREE.Float32BufferAttribute(nrm, 3));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    return g;
+  }, [polygon, faceUp]);
 
-  // ShapeGeometry's fixed +Z-normal, after the mesh's +π/2 X-rotation,
-  // ends up pointing world -Y — DOWN into the ground for the floor
-  // and UP through the ceiling. The floor then gets only the ambient
-  // term of the lighting, which reads as near-black regardless of the
-  // chosen material color (walnut appears indistinguishable from black).
-  // Winding tricks don't help — ShapeGeometry ignores winding for
-  // normals. The simplest reliable fix is DoubleSide on this material:
-  // WebGL flips the normal for shading on the back-facing side, so the
-  // visible top face receives full directional light.
-  //
-  // Clone so the shared cached material (owned by the material factory
-  // and possibly used by other single-sided slots) stays untouched.
+  useEffect(() => () => geometry.dispose(), [geometry]);
+
+  // Kept double-sided (as before) so a camera dipping below the floor
+  // plane still sees a lit slab. Cloned so the shared cached slot
+  // material stays untouched.
   const twoSidedMaterial = useMemo(() => {
     const m = material.clone();
     m.side = THREE.DoubleSide;
@@ -252,16 +272,39 @@ function PolygonSlab({
   }, [twoSidedMaterial]);
 
   return (
-    <mesh
-      position={[0, yM, 0]}
-      rotation={[Math.PI / 2, 0, 0]}
-      receiveShadow
-      material={twoSidedMaterial}
-    >
-      <shapeGeometry args={[shape]} />
-    </mesh>
+    <mesh position={[0, yM, 0]} receiveShadow material={twoSidedMaterial} geometry={geometry} />
   );
 }
+
+// ── Interior wall visibility (visualization only) ───────────────────────
+
+/** Per-frame geometric occlusion test (shared `computeWallVisibility`);
+ *  React state only changes when some wall's state flips. The wall being
+ *  edited in architecture mode always stays visible. */
+function useWallVisibility(walls: WallDefinition[]): Record<string, WallVisibilityState> {
+  const mode = useWorkspaceUiStore((s) => s.wallVisibility);
+  const archMode = useWorkspaceUiStore((s) => s.architectureEditMode);
+  const selectedWallId = useEditorStore((s) => s.selectedWallId);
+  const [vis, setVis] = useState<Record<string, WallVisibilityState>>({});
+  const keyRef = useRef("");
+
+  useFrame(({ camera }) => {
+    const v = computeWallVisibility({
+      walls,
+      cameraMm: { x: metersToMm(camera.position.x), z: metersToMm(camera.position.z) },
+      mode,
+      keepVisibleWallIds: archMode === "on" && selectedWallId ? [selectedWallId] : [],
+    });
+    const key = walls.map((w) => `${w.id}=${v[w.id]}`).join("|");
+    if (key !== keyRef.current) {
+      keyRef.current = key;
+      setVis(v);
+    }
+  });
+  return vis;
+}
+
+const FADED_OPACITY = 0.12;
 
 // ── Wall renderer ───────────────────────────────────────────────────────
 
@@ -279,15 +322,34 @@ function PolygonSlab({
  *   body extends OUTWARD only. Cabinets + wall-attached scene assets
  *   placed at wall-local Z = 0 then sit flush with the interior face.
  */
-function WallGroup({ wall }: { wall: WallDefinition }) {
+function WallGroup({ wall, faded = false }: { wall: WallDefinition; faded?: boolean }) {
   const selection = useMaterialsStore((s) => s.selection);
 
   const compiled = useMemo(() => compileWall(wall), [wall]);
   const transform = useMemo(() => getWallRenderTransform(wall), [wall]);
   const thicknessM = mmToMeters(wall.thicknessMm);
 
-  const wallMat = useSlotMaterial(selection, null, "wall", {
+  const slotMat = useSlotMaterial(selection, null, "wall", {
     face: { widthMm: transform.lengthMm, heightMm: wall.heightMm },
+  });
+
+  // Per-wall clone so opacity can animate without touching the shared
+  // cached slot material. Opacity eases toward its target (fade, not a
+  // hard pop); transparency / depth-write flip only when needed.
+  const wallMat = useMemo(() => slotMat.clone(), [slotMat]);
+  useEffect(() => () => wallMat.dispose(), [wallMat]);
+  useFrame((_, dt) => {
+    const target = faded ? FADED_OPACITY : 1;
+    const cur = wallMat.opacity;
+    if (cur === target) return;
+    const next = Math.abs(target - cur) < 0.01 ? target : cur + (target - cur) * Math.min(1, dt * 10);
+    wallMat.opacity = next;
+    const transparent = next < 0.999;
+    if (wallMat.transparent !== transparent) {
+      wallMat.transparent = transparent;
+      wallMat.depthWrite = !transparent;
+      wallMat.needsUpdate = true;
+    }
   });
 
   return (
@@ -301,6 +363,7 @@ function WallGroup({ wall }: { wall: WallDefinition }) {
           segment={seg}
           thicknessM={thicknessM}
           material={wallMat}
+          castShadow={!faded}
         />
       ))}
     </group>
@@ -311,10 +374,12 @@ function SegmentMesh({
   segment,
   thicknessM,
   material,
+  castShadow = true,
 }: {
   segment: WallSegment;
   thicknessM: number;
   material: THREE.Material;
+  castShadow?: boolean;
 }) {
   const widthM = mmToMeters(segment.xEndMm - segment.xStartMm);
   const heightM = mmToMeters(segment.yTopMm - segment.yBottomMm);
@@ -324,7 +389,7 @@ function SegmentMesh({
   return (
     <mesh
       position={[centerXM, centerYM, thicknessM / 2]}
-      castShadow
+      castShadow={castShadow}
       receiveShadow
       material={material}
     >

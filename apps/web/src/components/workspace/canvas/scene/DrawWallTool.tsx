@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import * as THREE from "three";
 import { Line } from "@react-three/drei";
 import type { ThreeEvent } from "@react-three/fiber";
@@ -8,34 +8,27 @@ import {
   getRoomArchitecture,
   metersToMm,
   mmToMeters,
-  ROOM_ARCHITECTURE_SCHEMA_VERSION,
-  withRoomArchitecture,
+  snapPlanPoint,
   type Room,
-  type RoomArchitecture,
-  type WallDefinition,
+  type Vec2Mm,
 } from "@woodcraft/shared";
-import { apiClient } from "@/lib/api";
-import { useEditorStore } from "@/store/editor";
 import { useWorkspaceUiStore } from "../../state/use-workspace-ui";
+import { addDrawPoint, drawSnapContext } from "../../architecture/draw-actions";
+import { useArchitectureEditing } from "../../architecture/useArchitectureEditing";
 
-// Draw-wall canvas tool.
+// Draw-wall tool on the 3D floor — the same connected-chain behaviour as
+// the 2D plan (shared `addDrawChainPoint` state machine + one commit
+// path). An invisible floor plane swallows clicks only while drawing, so
+// it never steals cabinet / scene-asset selection otherwise.
 //
-// Mounts an invisible click plane at floor level covering the current
-// working area. When the tool is armed (drawWall.phase !== "idle"), the
-// plane swallows floor clicks:
-//   · phase "awaitStart" → record the click's world XZ as the start.
-//   · phase "awaitEnd"   → record the click's XZ as the end, insert the
-//     new wall into the room's architecture, PATCH, and reset the tool.
-//
-// The tool never fires when architecture-edit mode is off, so it doesn't
-// steal clicks from the regular cabinet/scene-asset selection path.
-//
-// A live preview line is drawn between the captured start and the current
-// pointer position (pointer-move tracking on the same plane).
+// Precision drawing is best in the 2D Plan; this keeps parity for users
+// who stay in 3D. Snap radii are fixed in mm here (no screen scale).
 
-const CLICK_PLANE_SIZE_M = 60; // 60 m ≈ six suburban rooms — plenty of room to sketch.
+const CLICK_PLANE_SIZE_M = 60;
 const PREVIEW_COLOR = "#c8852a";
 const PREVIEW_Y_M = 0.006;
+const SNAP_ENDPOINT_MM = 150;
+const SNAP_AXIS_MM = 100;
 
 interface Props {
   projectId: string;
@@ -43,89 +36,64 @@ interface Props {
 }
 
 export function DrawWallTool({ projectId, room }: Props) {
-  const architectureEditMode = useWorkspaceUiStore((s) => s.architectureEditMode);
   const drawWall = useWorkspaceUiStore((s) => s.drawWall);
-  const setDrawWallStart = useWorkspaceUiStore((s) => s.setDrawWallStart);
-  const cancelDrawWall = useWorkspaceUiStore((s) => s.cancelDrawWall);
-  const updateRoom = useEditorStore((s) => s.updateRoom);
+  const { interactive } = useArchitectureEditing(projectId, room);
+  const active = interactive && drawWall.phase === "drawing" && !!room;
+  const [pointerMm, setPointerMm] = useState<Vec2Mm | null>(null);
 
-  const active = architectureEditMode === "on" && drawWall.phase !== "idle";
-
-  useEffect(() => {
-    if (!active) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") cancelDrawWall();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [active, cancelDrawWall]);
+  const snap = useCallback(
+    (raw: Vec2Mm, e: { shiftKey: boolean; altKey: boolean }) => {
+      if (!room) return raw;
+      const arch = getRoomArchitecture(room);
+      return snapPlanPoint(raw, drawSnapContext(arch, drawWall.chain), {
+        endpointRadiusMm: SNAP_ENDPOINT_MM,
+        axisSnapMm: SNAP_AXIS_MM,
+        angleStepDeg: e.shiftKey ? 15 : null,
+        free: e.altKey,
+      }).pointMm;
+    },
+    [room, drawWall.chain],
+  );
 
   const handleClick = useCallback(
     (e: ThreeEvent<MouseEvent>) => {
       if (!active || !room) return;
       e.stopPropagation();
-      const p = e.point;
-      const clickMm = { x: metersToMm(p.x), z: metersToMm(p.z) };
-      if (drawWall.phase === "awaitStart") {
-        setDrawWallStart(clickMm);
-        return;
-      }
-      if (drawWall.phase === "awaitEnd" && drawWall.startMm) {
-        const arch = getRoomArchitecture({
-          metadata: room.metadata ?? null,
-          width: Number(room.width),
-          height: Number(room.height),
-          depth: Number(room.depth),
-        });
-        const nextArch = appendWall(arch, drawWall.startMm, clickMm);
-        cancelDrawWall();
-        void (async () => {
-          try {
-            const metadata = withRoomArchitecture(room.metadata, nextArch);
-            const updated = await apiClient.patch<Room>(
-              `/projects/${projectId}/rooms/${room.id}`,
-              { metadata },
-            );
-            updateRoom(room.id, { metadata: updated.metadata ?? metadata });
-          } catch (err) {
-            console.error("Draw wall PATCH failed:", err);
-          }
-        })();
-      }
+      const raw = { x: Math.round(metersToMm(e.point.x)), z: Math.round(metersToMm(e.point.z)) };
+      addDrawPoint(projectId, room.id, snap(raw, e.nativeEvent), SNAP_ENDPOINT_MM);
     },
-    [active, drawWall, room, projectId, setDrawWallStart, cancelDrawWall, updateRoom],
+    [active, room, projectId, snap],
   );
-
-  // Preview line — only when we've captured the start and are waiting
-  // for the end click. We track the pointer via `onPointerMove` on the
-  // same plane and stash the last pointer position in a mutable ref
-  // rendered as a small ephemeral line. React state is fine here — the
-  // pointer move rate is modest and the line is tiny.
-  const [pointerMm, setPointerMm] = usePointer();
-  const previewPoints = useMemo(() => {
-    if (!drawWall.startMm || !pointerMm) return null;
-    return [
-      new THREE.Vector3(mmToMeters(drawWall.startMm.x), PREVIEW_Y_M, mmToMeters(drawWall.startMm.z)),
-      new THREE.Vector3(mmToMeters(pointerMm.x), PREVIEW_Y_M, mmToMeters(pointerMm.z)),
-    ];
-  }, [drawWall.startMm, pointerMm]);
 
   const handlePointerMove = useCallback(
     (e: ThreeEvent<PointerEvent>) => {
       if (!active) return;
-      const p = e.point;
-      setPointerMm({ x: metersToMm(p.x), z: metersToMm(p.z) });
+      setPointerMm(snap({ x: metersToMm(e.point.x), z: metersToMm(e.point.z) }, e.nativeEvent));
     },
-    [active, setPointerMm],
+    [active, snap],
   );
+
+  const chainPoints = useMemo(() => {
+    const p = drawWall.chain.points.map(
+      (q) => new THREE.Vector3(mmToMeters(q.x), PREVIEW_Y_M, mmToMeters(q.z)),
+    );
+    return p.length >= 2 ? p : null;
+  }, [drawWall.chain.points]);
+
+  const rubberBand = useMemo(() => {
+    const pts = drawWall.chain.points;
+    if (!pointerMm || pts.length === 0) return null;
+    const last = pts[pts.length - 1]!;
+    return [
+      new THREE.Vector3(mmToMeters(last.x), PREVIEW_Y_M, mmToMeters(last.z)),
+      new THREE.Vector3(mmToMeters(pointerMm.x), PREVIEW_Y_M, mmToMeters(pointerMm.z)),
+    ];
+  }, [drawWall.chain.points, pointerMm]);
 
   if (!active) return null;
 
   return (
     <group>
-      {/* Invisible click plane. `visible={false}` still receives pointer
-          events in R3F. Placed slightly above y=0 so it wins the raycast
-          against the polygon floor mesh. */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
         position={[0, 0.005, 0]}
@@ -136,54 +104,8 @@ export function DrawWallTool({ projectId, room }: Props) {
         <planeGeometry args={[CLICK_PLANE_SIZE_M, CLICK_PLANE_SIZE_M]} />
         <meshBasicMaterial transparent opacity={0} />
       </mesh>
-      {previewPoints && (
-        <Line points={previewPoints} color={PREVIEW_COLOR} lineWidth={1.5} dashed />
-      )}
+      {chainPoints && <Line points={chainPoints} color={PREVIEW_COLOR} lineWidth={2} />}
+      {rubberBand && <Line points={rubberBand} color={PREVIEW_COLOR} lineWidth={1.5} dashed />}
     </group>
   );
-}
-
-// ── State helper ────────────────────────────────────────────────────────
-
-function usePointer(): [
-  { x: number; z: number } | null,
-  (p: { x: number; z: number } | null) => void,
-] {
-  const [p, setP] = useState<{ x: number; z: number } | null>(null);
-  return [p, setP];
-}
-
-// ── Pure helper ─────────────────────────────────────────────────────────
-
-/** Appends a new wall spanning [startMm → endMm] to the architecture.
- *  Height/thickness copied from the first existing wall so the new wall
- *  visually matches the room. If there are no walls yet, defaults kick in
- *  (2400 mm high, 50 mm thick — matches LEGACY_WALL_THICKNESS_MM). */
-function appendWall(
-  arch: RoomArchitecture,
-  startMm: { x: number; z: number },
-  endMm: { x: number; z: number },
-): RoomArchitecture {
-  const heightMm = arch.walls[0]?.heightMm ?? 2400;
-  const thicknessMm = arch.walls[0]?.thicknessMm ?? 50;
-  const wall: WallDefinition = {
-    id: nextWallId(arch),
-    startMm: { ...startMm },
-    endMm: { ...endMm },
-    heightMm,
-    thicknessMm,
-    openings: [],
-  };
-  return {
-    ...arch,
-    schemaVersion: ROOM_ARCHITECTURE_SCHEMA_VERSION,
-    walls: [...arch.walls, wall],
-  };
-}
-
-function nextWallId(arch: RoomArchitecture): string {
-  const existing = new Set(arch.walls.map((w) => w.id));
-  let i = 1;
-  while (existing.has(`wall:custom:${i}`)) i++;
-  return `wall:custom:${i}`;
 }

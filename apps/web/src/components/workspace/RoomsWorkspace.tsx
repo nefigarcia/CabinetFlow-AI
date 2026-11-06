@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { sceneAssetSelectionAfterRoomChange } from "@woodcraft/shared";
+import { isLegacyRoomArchitecture, sceneAssetSelectionAfterRoomChange } from "@woodcraft/shared";
 import { useEditorStore } from "@/store/editor";
 import { useMaterialsStore } from "@/store/materials";
 import { useSceneAssetsStore } from "@/store/sceneAssets";
@@ -25,6 +25,7 @@ import { InspectorPanel } from "./inspector/InspectorPanel";
 import { useWorkspaceUiStore } from "./state/use-workspace-ui";
 import { EditorFirstRunGuide } from "@/components/onboarding/EditorFirstRunGuide";
 import { trackMetaCustomEventOnce } from "@/lib/analytics";
+import { useDrawWallKeyboard } from "./architecture/draw-actions";
 
 // RoomsWorkspace — the premium workspace shell.
 //
@@ -85,6 +86,13 @@ export function RoomsWorkspace({ projectId }: Props) {
   const setAiCopilotOpen = useWorkspaceUiStore((s) => s.setAiCopilotOpen);
   const toggleAiCopilot = useWorkspaceUiStore((s) => s.toggleAiCopilot);
   const activeView = useWorkspaceUiStore((s) => s.activeView);
+  const setActiveView = useWorkspaceUiStore((s) => s.setActiveView);
+  const setInspectorTab = useWorkspaceUiStore((s) => s.setInspectorTab);
+  const architectureEditMode = useWorkspaceUiStore((s) => s.architectureEditMode);
+  const setArchitectureEditMode = useWorkspaceUiStore((s) => s.setArchitectureEditMode);
+
+  // Enter / Escape for the connected wall-drawing tool (2D + 3D share it).
+  useDrawWallKeyboard(projectId, selectedRoomId);
 
   // Bootstrap the material selection from localStorage per project.
   const loadMaterialsForProject = useMaterialsStore((s) => s.loadForProject);
@@ -334,7 +342,7 @@ export function RoomsWorkspace({ projectId }: Props) {
             <DesignCanvas projectId={projectId} room={selectedRoom} cabinets={cabinets} />
           )}
           {activeView === "2d" && selectedRoom && (
-            <FloorPlanView room={selectedRoom} />
+            <FloorPlanView projectId={projectId} room={selectedRoom} />
           )}
           {activeView === "elevation" && selectedRoom && (
             <ElevationView room={selectedRoom} />
@@ -361,6 +369,16 @@ export function RoomsWorkspace({ projectId }: Props) {
           <EditorFirstRunGuide
             roomReady={Boolean(selectedRoom) && !isLoading}
             cabinetCount={cabinets.length}
+            roomIsLegacy={selectedRoom ? isLegacyRoomArchitecture(selectedRoom) : false}
+            suppressed={architectureEditMode === "on"}
+            onEditRoomShape={() => {
+              setAiCopilotOpen(false);
+              setArchitectureEditMode("on");
+              setActiveView("2d");
+              setInspectorTab("architecture");
+              setLeftOpen(false);
+              setRightOpen(true); // mobile: bring up the inspector sheet
+            }}
             onDesignWithAI={() => setAiCopilotOpen(true)}
             onBrowseLibrary={() => {
               setAiCopilotOpen(false);
@@ -378,8 +396,9 @@ export function RoomsWorkspace({ projectId }: Props) {
           />
         </div>
 
-        {/* Right — Inspector */}
-        {cabinets.length > 0 && (
+        {/* Right — Inspector (also in architecture mode, so an empty room's
+            shape can be edited before any cabinet exists). */}
+        {(cabinets.length > 0 || architectureEditMode === "on") && (
           <div
             className={[
               "flex-shrink-0",

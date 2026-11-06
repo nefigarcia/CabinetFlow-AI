@@ -48,7 +48,7 @@ export {
   validateWall,
 } from "./validation";
 
-export type { FloorPolygon, PolygonWinding } from "./polygon";
+export type { FloorPolygon, PolygonWinding, Triangle2 } from "./polygon";
 export {
   endpointGaps,
   extractFloorPolygon,
@@ -58,7 +58,9 @@ export {
   polygonSignedArea2,
   polygonWinding,
   segmentsCrossProperly,
+  triangulatePolygon,
   triangulatePolygonFan,
+  trianglesArea,
 } from "./polygon";
 
 export type { DoorSwingGeometry } from "./door-swing";
@@ -74,8 +76,61 @@ export {
 export {
   ROOM_ARCHITECTURE_METADATA_KEY,
   getRoomArchitecture,
+  isLegacyRoomArchitecture,
   withRoomArchitecture,
 } from "./metadata-adapter";
+
+// Room Architecture Editor 2.0 — topology-safe editing (pure).
+export type {
+  ArchitectureCorner,
+  ArchitectureEditErrorCode,
+  ArchitectureEditResult,
+  DeleteWallMode,
+  WallEndpoint,
+  WallEndpointRef,
+  WallReference,
+} from "./editing";
+export {
+  MIN_WALL_LENGTH_MM,
+  WALL_CONNECTION_TOLERANCE_MM,
+  deleteWall,
+  findCornerForEndpoint,
+  getWallAngleDeg,
+  isArchitectureClosed,
+  listCorners,
+  lostOpeningCount,
+  moveCorner,
+  moveWallEnd,
+  moveWallEndpoint,
+  moveWallParallel,
+  moveWallParallelByVector,
+  moveWallStart,
+  nextCustomWallId,
+  replaceWalls,
+  setWallAngle,
+  setWallLength,
+  splitWall,
+} from "./editing";
+export { collectWallReferences } from "./references";
+export type { PlanSnapGuide, PlanSnapOptions, PlanSnapResult } from "./snapping";
+export { snapPlanPoint } from "./snapping";
+export type { DrawChain, DrawChainEvent, DrawChainMode, DrawChainWallOptions } from "./draw-chain";
+export {
+  EMPTY_DRAW_CHAIN,
+  addDrawChainPoint,
+  commitDrawChain,
+  drawChainToWalls,
+  drawChainWallCount,
+} from "./draw-chain";
+export type { RoomShapePreset, RoomShapeSize } from "./presets";
+export { ROOM_SHAPE_PRESETS, generateRoomShapePreset, roomShapePresetPoints } from "./presets";
+export type { WallVisibilityMode, WallVisibilityState } from "./wall-visibility";
+export {
+  WALL_VISIBILITY_MODES,
+  cameraSideOfWall,
+  computeWallVisibility,
+  isWallOccludingView,
+} from "./wall-visibility";
 
 export type { ArchitectureSpatialCode, ArchitectureSpatialIssue } from "./spatial-bridge";
 export {

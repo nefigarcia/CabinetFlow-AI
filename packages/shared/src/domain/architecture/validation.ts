@@ -40,6 +40,9 @@ export interface ArchitectureIssue {
   source: "architecture";
   wallId?: string;
   openingId?: string;
+  /** Every wall involved (e.g. both walls of a crossing or a gap) so the
+   *  editor can highlight them. Additive — `wallId` stays the primary. */
+  relatedWallIds?: string[];
   message: string;
 }
 
@@ -207,7 +210,10 @@ export function validateArchitecture(architecture: RoomArchitecture): Architectu
   return issues;
 }
 
-const ENDPOINT_GAP_TOLERANCE_MM = 1;
+/** Two wall endpoints closer than this are the SAME logical corner. Shared
+ *  by topology validation and topology-safe editing (editing.ts). */
+export const WALL_CONNECTION_TOLERANCE_MM = 1;
+const ENDPOINT_GAP_TOLERANCE_MM = WALL_CONNECTION_TOLERANCE_MM;
 
 /** Whole-architecture topology checks: winding, closure, self-intersection,
  *  duplicates. These are always WARNINGS — a broken topology should surface
@@ -238,6 +244,7 @@ export function validateArchitectureTopology(
         severity: "warning",
         source: "architecture",
         wallId: walls[i]!.id,
+        relatedWallIds: [walls[i]!.id, next.id],
         message: `Wall "${walls[i]!.id}" end does not meet start of "${next.id}" (gap ${gaps[i]!.toFixed(1)} mm).`,
       });
     }
@@ -261,6 +268,7 @@ export function validateArchitectureTopology(
         severity: "warning",
         source: "architecture",
         wallId: walls[i]!.id,
+        relatedWallIds: [walls[i]!.id, walls[j]!.id],
         message: `Wall "${walls[i]!.id}" crosses wall "${walls[j]!.id}".`,
       });
     }

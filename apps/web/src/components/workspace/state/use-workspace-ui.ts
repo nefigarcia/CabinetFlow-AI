@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { EMPTY_DRAW_CHAIN, type DrawChain, type WallVisibilityMode } from "@woodcraft/shared";
 
 // Transient UI state for the Rooms workspace shell.
 //
@@ -27,16 +28,20 @@ export type SceneAssetTransformMode = "translate" | "rotate" | "scale";
  *  opening selection + overlays. */
 export type ArchitectureEditMode = "off" | "on";
 
-/** Draw-wall canvas tool state.
- *   · "idle"        — no draw in progress
- *   · "awaitStart"  — the tool is armed; the next floor click sets the start
- *   · "awaitEnd"    — start captured; the next floor click completes the wall
+/** Connected wall-drawing tool (2D plan + 3D floor), driven by the shared
+ *  `addDrawChainPoint` state machine.
+ *   · phase "idle"    — no draw in progress
+ *   · phase "drawing" — clicks add chain points; close on the first point,
+ *                       Enter finishes an open chain, Escape cancels
+ *   · mode "append"   — new walls are added to the room
+ *   · mode "outline"  — the closed/finished chain REPLACES the room walls
  */
-export type DrawWallPhase = "idle" | "awaitStart" | "awaitEnd";
+export type DrawWallPhase = "idle" | "drawing";
+export type DrawWallMode = "append" | "outline";
 export interface DrawWallState {
   phase: DrawWallPhase;
-  /** Populated during "awaitEnd" — world XZ mm. */
-  startMm: { x: number; z: number } | null;
+  mode: DrawWallMode;
+  chain: DrawChain;
 }
 
 interface WorkspaceUiState {
@@ -61,6 +66,12 @@ interface WorkspaceUiState {
   /** Multi-click draw-wall canvas tool. Only meaningful when
    *  architectureEditMode === "on". */
   drawWall: DrawWallState;
+  /** 3D interior wall visibility (visualization only). */
+  wallVisibility: WallVisibilityMode;
+  /** 2D plan background grid. */
+  planGrid: boolean;
+  /** Walls highlighted from an actionable validation issue. */
+  architectureHighlight: string[];
 
   setActiveView: (view: ViewMode) => void;
   setInspectorTab: (tab: InspectorTab) => void;
@@ -71,9 +82,12 @@ interface WorkspaceUiState {
   setSceneAssetTransformMode: (mode: SceneAssetTransformMode) => void;
   setArchitectureEditMode: (mode: ArchitectureEditMode) => void;
   setShowArchitectureOverlays: (visible: boolean) => void;
-  startDrawWall: () => void;
-  setDrawWallStart: (startMm: { x: number; z: number }) => void;
+  startDrawWall: (mode?: DrawWallMode) => void;
+  setDrawWallChain: (chain: DrawChain) => void;
   cancelDrawWall: () => void;
+  setWallVisibility: (mode: WallVisibilityMode) => void;
+  setPlanGrid: (on: boolean) => void;
+  setArchitectureHighlight: (wallIds: string[]) => void;
 }
 
 /** 3D, 2D floor plan, and elevation views are all backed by the
@@ -89,7 +103,10 @@ export const useWorkspaceUiStore = create<WorkspaceUiState>((set, get) => ({
   sceneAssetTransformMode: "translate",
   architectureEditMode: "off",
   showArchitectureOverlays: false,
-  drawWall: { phase: "idle", startMm: null },
+  drawWall: { phase: "idle", mode: "append", chain: EMPTY_DRAW_CHAIN },
+  wallVisibility: "auto",
+  planGrid: true,
+  architectureHighlight: [],
 
   setActiveView: (view) => {
     if (!IMPLEMENTED_VIEW_MODES.includes(view)) return;
@@ -108,9 +125,20 @@ export const useWorkspaceUiStore = create<WorkspaceUiState>((set, get) => ({
       architectureEditMode,
       showArchitectureOverlays:
         architectureEditMode === "on" ? true : s.showArchitectureOverlays,
+      // Leaving architecture mode abandons any in-progress wall chain.
+      drawWall:
+        architectureEditMode === "off"
+          ? { phase: "idle", mode: s.drawWall.mode, chain: EMPTY_DRAW_CHAIN }
+          : s.drawWall,
+      architectureHighlight: architectureEditMode === "off" ? [] : s.architectureHighlight,
     })),
   setShowArchitectureOverlays: (showArchitectureOverlays) => set({ showArchitectureOverlays }),
-  startDrawWall: () => set({ drawWall: { phase: "awaitStart", startMm: null } }),
-  setDrawWallStart: (startMm) => set({ drawWall: { phase: "awaitEnd", startMm } }),
-  cancelDrawWall: () => set({ drawWall: { phase: "idle", startMm: null } }),
+  startDrawWall: (mode = "append") =>
+    set({ drawWall: { phase: "drawing", mode, chain: EMPTY_DRAW_CHAIN } }),
+  setDrawWallChain: (chain) => set((s) => ({ drawWall: { ...s.drawWall, chain } })),
+  cancelDrawWall: () =>
+    set((s) => ({ drawWall: { phase: "idle", mode: s.drawWall.mode, chain: EMPTY_DRAW_CHAIN } })),
+  setWallVisibility: (wallVisibility) => set({ wallVisibility }),
+  setPlanGrid: (planGrid) => set({ planGrid }),
+  setArchitectureHighlight: (architectureHighlight) => set({ architectureHighlight }),
 }));

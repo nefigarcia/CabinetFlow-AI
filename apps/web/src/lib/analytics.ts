@@ -17,6 +17,7 @@ export type CabinetFlowEvent =
   | "CabinetFlow_FirstProjectCreated"
   | "CabinetFlow_EditorOpened"
   | "CabinetFlow_AIStarterUsed"
+  | "CabinetFlow_RoomShapeEditorOpened"
   | "CabinetFlow_FirstCabinetCreated"
   | "CabinetFlow_Activated";
 

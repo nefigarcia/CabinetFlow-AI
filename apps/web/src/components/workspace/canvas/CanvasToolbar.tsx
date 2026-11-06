@@ -1,5 +1,6 @@
 "use client";
 
+import { WALL_VISIBILITY_MODES, type WallVisibilityMode } from "@woodcraft/shared";
 import { useWorkspaceUiStore } from "../state/use-workspace-ui";
 
 // Floating toolbar in the bottom-left of the canvas. STEP 2 exposes the
@@ -68,8 +69,23 @@ function takeSnapshot(): void {
   }
 }
 
+const WALL_VISIBILITY_CYCLE: Record<WallVisibilityMode, WallVisibilityMode> = {
+  auto: "hide-occluding",
+  "hide-occluding": "all",
+  all: "auto",
+};
+const WALL_VISIBILITY_ICON: Record<WallVisibilityMode, string> = {
+  auto: "◐",
+  "hide-occluding": "○",
+  all: "●",
+};
+
 export function CanvasToolbar(_props: Props) {
   const requestFitView = useWorkspaceUiStore((s) => s.requestFitView);
+  const wallVisibility = useWorkspaceUiStore((s) => s.wallVisibility);
+  const setWallVisibility = useWorkspaceUiStore((s) => s.setWallVisibility);
+  const wallVisibilityLabel =
+    WALL_VISIBILITY_MODES.find((m) => m.id === wallVisibility)?.label ?? wallVisibility;
 
   return (
     <div
@@ -91,6 +107,12 @@ export function CanvasToolbar(_props: Props) {
         icon="◈"
         onClick={takeSnapshot}
         tooltip="Snapshot (download PNG)"
+      />
+      <ToolbarButton
+        label={`Wall visibility: ${wallVisibilityLabel}`}
+        icon={WALL_VISIBILITY_ICON[wallVisibility]}
+        onClick={() => setWallVisibility(WALL_VISIBILITY_CYCLE[wallVisibility])}
+        tooltip={`Walls: ${wallVisibilityLabel} — click to change (view only; never edits the room)`}
       />
       <div className="h-px my-0.5" style={{ background: "#2E3240" }} />
       <ToolbarButton

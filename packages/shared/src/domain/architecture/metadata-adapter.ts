@@ -39,6 +39,17 @@ export function getRoomArchitecture(
   return deriveDefaultRoomArchitecture(room);
 }
 
+/** True when the room has NO valid persisted custom architecture — i.e.
+ *  `getRoomArchitecture` is deriving the legacy rectangle from
+ *  width/height/depth (missing OR malformed `metadata.architecture`). */
+export function isLegacyRoomArchitecture(room: Pick<Room, "metadata">): boolean {
+  const meta = room.metadata;
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return true;
+  const raw = (meta as Record<string, unknown>)[ROOM_ARCHITECTURE_METADATA_KEY];
+  if (raw === undefined) return true;
+  return !roomArchitectureSchema.safeParse(raw).success;
+}
+
 /**
  * Merges `architecture` into an existing metadata object (or creates a
  * fresh one) without disturbing other keys. Returns the FULL metadata

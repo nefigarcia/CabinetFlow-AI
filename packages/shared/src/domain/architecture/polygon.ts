@@ -114,12 +114,9 @@ export function polygonSelfIntersections(polygon: FloorPolygon): Array<[number, 
   return out;
 }
 
-/** Simple triangulation via fan from the first vertex. Correct for convex
- *  polygons AND legacy rectangles. Non-convex custom polygons may produce
- *  degenerate triangles — acceptable for the MVP renderer which uses the
- *  triangles for a flat mesh (invisible from below when winding is wrong).
- *  A proper ear-clipping pass can replace this later without changing the
- *  interface. */
+/** Fan triangulation from the first vertex. Correct ONLY for convex
+ *  polygons — kept for backward compatibility. Use `triangulatePolygon`
+ *  (ear clipping) for room floors/ceilings, which may be concave. */
 export function triangulatePolygonFan(polygon: FloorPolygon): Array<[Vec2Mm, Vec2Mm, Vec2Mm]> {
   const pts = polygon.pointsMm;
   if (pts.length < 3) return [];
@@ -129,6 +126,92 @@ export function triangulatePolygonFan(polygon: FloorPolygon): Array<[Vec2Mm, Vec
     out.push([anchor, pts[i]!, pts[i + 1]!]);
   }
   return out;
+}
+
+export type Triangle2 = [Vec2Mm, Vec2Mm, Vec2Mm];
+
+/** Area (unsigned, mm²) of a list of triangles. Test / sanity helper. */
+export function trianglesArea(tris: Triangle2[]): number {
+  let s = 0;
+  for (const [a, b, c] of tris) s += Math.abs(orient(a, b, c)) / 2;
+  return s;
+}
+
+/**
+ * Deterministic ear-clipping triangulation for SIMPLE polygons — convex
+ * or concave (L / U / arbitrary). Either winding is accepted; output
+ * triangles are counter-clockwise (positive orient). Collinear and
+ * duplicate vertices are dropped without emitting slivers.
+ *
+ * Self-intersecting polygons have no valid triangulation: when no ear can
+ * be found the function returns `[]` (callers fall back / warn — topology
+ * validation already reports ROOM_WALLS_SELF_INTERSECT). O(n³) worst case,
+ * which is irrelevant at room-polygon sizes.
+ */
+export function triangulatePolygon(polygon: FloorPolygon): Triangle2[] {
+  const src = polygon.pointsMm;
+  if (src.length < 3) return [];
+  if (polygonSelfIntersections(polygon).length > 0) return [];
+  const signed2 = polygonSignedArea2(polygon);
+  const ccw = signed2 >= 0;
+  // Work on a CCW index ring.
+  const ring: number[] = src.map((_, i) => i);
+  if (!ccw) ring.reverse();
+
+  const out: Triangle2[] = [];
+  const EPS = 1e-9;
+  let guard = 0;
+  while (ring.length > 3 && guard++ < 10_000) {
+    let clipped = false;
+    for (let k = 0; k < ring.length; k++) {
+      const ia = ring[(k + ring.length - 1) % ring.length]!;
+      const ib = ring[k]!;
+      const ic = ring[(k + 1) % ring.length]!;
+      const a = src[ia]!;
+      const b = src[ib]!;
+      const c = src[ic]!;
+      const cross = orient(a, b, c);
+      if (Math.abs(cross) <= EPS * (1 + Math.abs(a.x) + Math.abs(a.z))) {
+        // Collinear / duplicate vertex — drop it, no triangle.
+        ring.splice(k, 1);
+        clipped = true;
+        break;
+      }
+      if (cross < 0) continue; // reflex vertex
+      let containsOther = false;
+      for (const ip of ring) {
+        if (ip === ia || ip === ib || ip === ic) continue;
+        const p = src[ip]!;
+        // Vertices coincident with the ear's corners don't block it.
+        if ((p.x === a.x && p.z === a.z) || (p.x === b.x && p.z === b.z) || (p.x === c.x && p.z === c.z)) continue;
+        if (pointInTriangleInclusive(p, a, b, c)) {
+          containsOther = true;
+          break;
+        }
+      }
+      if (containsOther) continue;
+      out.push([a, b, c]);
+      ring.splice(k, 1);
+      clipped = true;
+      break;
+    }
+    if (!clipped) return []; // no ear → not a simple polygon
+  }
+  if (ring.length === 3) {
+    const a = src[ring[0]!]!;
+    const b = src[ring[1]!]!;
+    const c = src[ring[2]!]!;
+    if (orient(a, b, c) > 0) out.push([a, b, c]);
+  }
+  // Self-consistency: a simple polygon's triangles tile it exactly. Any
+  // mismatch (touching / degenerate input) → no triangulation.
+  const expected = Math.abs(signed2) / 2;
+  if (Math.abs(trianglesArea(out) - expected) > 1e-6 * Math.max(1, expected)) return [];
+  return out;
+}
+
+function pointInTriangleInclusive(p: Vec2Mm, a: Vec2Mm, b: Vec2Mm, c: Vec2Mm): boolean {
+  return orient(a, b, p) >= 0 && orient(b, c, p) >= 0 && orient(c, a, p) >= 0;
 }
 
 /** AABB of the polygon vertices (millimeters). */
