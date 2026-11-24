@@ -148,6 +148,10 @@ export * from "./cabinets";
 // Project / Room / Cabinet records — no stored onboarding flags.
 export * from "./onboarding";
 
+// AI Space Planner (room design). Typed plan contract + deterministic
+// placement validation. Never touches manufacturing geometry.
+export * from "./roomDesign";
+
 // Profile Inheritance domain (Phase 1). Persistent construction /
 // material / hardware profiles with field-level inheritance, per-field
 // provenance, verification gaps, and deferred-capability metadata.

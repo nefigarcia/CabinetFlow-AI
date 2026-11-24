@@ -174,8 +174,8 @@ export function EditorFirstRunGuide({
         </p>
       ) : (
         <p className="text-xs text-gray-400 mt-2 leading-relaxed">
-          Describe the room and CabinetFlow can create a starting layout — or choose a cabinet from the
-          library.
+          Describe the room and CabinetFlow designs it — cabinetry plus furniture and appliances from your
+          asset library — or choose a cabinet from the library.
         </p>
       )}
 

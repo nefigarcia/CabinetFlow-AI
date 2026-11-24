@@ -1,7 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isLegacyRoomArchitecture, sceneAssetSelectionAfterRoomChange } from "@woodcraft/shared";
+import {
+  isLegacyRoomArchitecture,
+  sceneAssetSelectionAfterRoomChange,
+  type Cabinet,
+  type RoomDesignPlan,
+  type SceneAssetInstance,
+} from "@woodcraft/shared";
 import { useEditorStore } from "@/store/editor";
 import { useMaterialsStore } from "@/store/materials";
 import { useSceneAssetsStore } from "@/store/sceneAssets";
@@ -12,6 +18,8 @@ import { useRoomSceneAssets } from "@/hooks/useRoomSceneAssets";
 import { useSceneAssetDefinitions } from "@/hooks/useSceneAssetDefinitions";
 import { CabinetPreviewModal } from "@/components/editor/CabinetPreviewModal";
 import AICopilotPanel, { type AICabinetSpec } from "@/components/editor/AICopilotPanel";
+import type { ApplyRoomDesignResult } from "@/components/editor/room-design/RoomDesignResult";
+import { apiClient } from "@/lib/api";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { WorkspaceSummary } from "./WorkspaceSummary";
 import { SceneAssetDevSeed } from "./dev/SceneAssetDevSeed";
@@ -24,7 +32,11 @@ import { SceneAssetToolbar } from "./canvas/SceneAssetToolbar";
 import { InspectorPanel } from "./inspector/InspectorPanel";
 import { useWorkspaceUiStore } from "./state/use-workspace-ui";
 import { EditorFirstRunGuide } from "@/components/onboarding/EditorFirstRunGuide";
-import { trackMetaCustomEventOnce } from "@/lib/analytics";
+import {
+  trackFirstCabinetActivation,
+  trackMetaCustomEvent,
+  trackMetaCustomEventOnce,
+} from "@/lib/analytics";
 import { useDrawWallKeyboard } from "./architecture/draw-actions";
 
 // RoomsWorkspace — the premium workspace shell.
@@ -61,6 +73,9 @@ export function RoomsWorkspace({ projectId }: Props) {
     selectSceneAsset,
   } = useEditorStore();
   const { loading: roomLoading } = useRoomCabinets(projectId, selectedRoomId);
+  const addCabinetToStore = useEditorStore((s) => s.addCabinet);
+  const addSceneAssetToStore = useSceneAssetsStore((s) => s.addInstance);
+  const sceneAssetCount = useSceneAssetsStore((s) => s.instances.length);
   const { create, save, remove, validate, saving, validating, validationReports } =
     useCabinets(projectId);
   useCollab(projectId);
@@ -221,6 +236,29 @@ export function RoomsWorkspace({ projectId }: Props) {
       }
     },
     [create],
+  );
+
+  // Room Design Apply — ONE server call that re-validates the whole plan
+  // and writes every row in a single transaction (all-or-nothing). The
+  // stores are only updated from the server's persisted response.
+  const handleApplyRoomDesign = useCallback(
+    async (plan: RoomDesignPlan): Promise<ApplyRoomDesignResult> => {
+      if (!selectedRoomId) throw new Error("Select a room before applying a design.");
+      // Same activation rule as useCabinets.create: read the LIVE store.
+      const wasEmpty = useEditorStore.getState().cabinets.length === 0;
+      const res = await apiClient.post<{
+        cabinets: Cabinet[];
+        sceneAssets: SceneAssetInstance[];
+        partsPending: number;
+      }>(`/projects/${projectId}/rooms/${selectedRoomId}/apply-design-plan`, { plan });
+      for (const cabinet of res.cabinets) addCabinetToStore(cabinet);
+      for (const instance of res.sceneAssets) addSceneAssetToStore(instance);
+      if (wasEmpty && res.cabinets.length > 0) trackFirstCabinetActivation();
+      // No params — never prompt text, asset ids or project ids.
+      trackMetaCustomEvent("CabinetFlow_RoomDesignApplied");
+      return res;
+    },
+    [projectId, selectedRoomId, addCabinetToStore, addSceneAssetToStore],
   );
 
   if (projectLoading) {
@@ -393,6 +431,8 @@ export function RoomsWorkspace({ projectId }: Props) {
             isOpen={aiCopilotOpen}
             onClose={() => setAiCopilotOpen(false)}
             onAddCabinets={handleAddCabinets}
+            roomIsEmpty={!isLoading && cabinets.length === 0 && sceneAssetCount === 0}
+            onApplyRoomDesign={handleApplyRoomDesign}
           />
         </div>
 

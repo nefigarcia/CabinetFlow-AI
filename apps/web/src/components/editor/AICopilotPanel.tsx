@@ -1,10 +1,16 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
-import { apiClient } from "@/lib/api";
+import { ApiError, apiClient } from "@/lib/api";
 import { cabinetsToDxf, cabinetsToCabinetVisionDxf, parseDxfCabinets, downloadDxf } from "@/lib/dxf";
-import type { CompiledGeometry } from "@woodcraft/shared";
+import type { CompiledGeometry, RoomDesignPlan } from "@woodcraft/shared";
 import { compileGeometry } from "@woodcraft/shared";
+import {
+  RoomDesignResult,
+  type ApplyRoomDesignResult,
+  type RoomDesignApplyState,
+  type RoomDesignResponse,
+} from "./room-design/RoomDesignResult";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -109,12 +115,20 @@ function normalizeFinishes(result: CopilotResult): AICabinetSpec[] {
     }));
 }
 
+type CopilotMode = "room" | "cabinet";
+
 interface ChatMsg {
   id: string;
   role: "user" | "assistant";
   text: string;
+  /** Mode the message was sent in (drives the progress steps). */
+  mode?: CopilotMode;
   result?: CopilotResult;
+  /** Room Design preview — never auto-persisted. */
+  roomDesign?: RoomDesignResponse;
+  roomApply?: RoomDesignApplyState;
   error?: string;
+  errorDetails?: string[];
   stepsComplete?: number;
   done?: boolean;
   /** Tracks the auto-add lifecycle so it survives panel/tab remounts. */
@@ -127,6 +141,10 @@ export interface Props {
   isOpen: boolean;
   onClose: () => void;
   onAddCabinets: (cabinets: AICabinetSpec[]) => Promise<void>;
+  /** Room has no cabinets / scene assets — Room Design is the default. */
+  roomIsEmpty?: boolean;
+  /** Persists a reviewed room design (server re-validates). */
+  onApplyRoomDesign?: (plan: RoomDesignPlan) => Promise<ApplyRoomDesignResult>;
 }
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -140,6 +158,17 @@ const STEPS = [
   "Applying construction standards",
   "Writing design notes",
 ];
+
+const ROOM_STEPS = [
+  "Reading walls, doors & windows",
+  "Loading your asset library",
+  "Planning the layout",
+  "Placing cabinets on walls",
+  "Placing furniture & appliances",
+  "Checking clearances & collisions",
+];
+
+const MODE_STORAGE_KEY = "cabinetflow:copilot:mode";
 
 const TYPE_COLOR: Record<string, { bg: string; text: string }> = {
   base:        { bg: "#3b82f622", text: "#60a5fa" },
@@ -816,6 +845,24 @@ function PipelineCard({
 
 // ── Main panel ────────────────────────────────────────────────────────────────
 
+const ROOM_STARTER_PROMPTS: { label: string; prompt: string }[] = [
+  {
+    label: "Modern kitchen with an island and dining area",
+    prompt:
+      "Design a modern kitchen with white oak cabinets on multiple walls, a refrigerator and range, the sink under the window, an island with seating and a dining table.",
+  },
+  {
+    label: "Living room with built-in TV wall and seating",
+    prompt:
+      "Design a modern living room. Put a built-in entertainment center on the best wall, a sofa facing the TV, a large rug, coffee table, side tables and plants. Keep good circulation around the door.",
+  },
+  {
+    label: "Laundry room with cabinets, washer, dryer and storage",
+    prompt:
+      "Design a laundry room with base and upper cabinets, a tall storage cabinet, and a washer and dryer side by side.",
+  },
+];
+
 const STARTER_PROMPTS: { label: string; prompt: string }[] = [
   {
     label: "Modern kitchen with an island",
@@ -833,12 +880,37 @@ const STARTER_PROMPTS: { label: string; prompt: string }[] = [
 
 export default function AICopilotPanel({
   projectId,
-  roomId: _roomId,
+  roomId,
   isOpen,
   onClose,
   onAddCabinets,
+  roomIsEmpty = false,
+  onApplyRoomDesign,
 }: Props) {
   const [tab, setTab] = useState<"copilot" | "pipeline">("copilot");
+  // Room Design is the primary mode (always in an empty room); an
+  // established user's last explicit choice is remembered locally.
+  const [mode, setModeState] = useState<CopilotMode>("room");
+  useEffect(() => {
+    if (roomIsEmpty) {
+      setModeState("room");
+      return;
+    }
+    try {
+      const stored = window.localStorage.getItem(MODE_STORAGE_KEY);
+      if (stored === "room" || stored === "cabinet") setModeState(stored);
+    } catch {
+      // Storage blocked — keep the default.
+    }
+  }, [roomId, roomIsEmpty]);
+  const setMode = (m: CopilotMode) => {
+    setModeState(m);
+    try {
+      window.localStorage.setItem(MODE_STORAGE_KEY, m);
+    } catch {
+      // Storage blocked — the choice lasts for this view only.
+    }
+  };
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -885,16 +957,18 @@ export default function AICopilotPanel({
     const userId      = crypto.randomUUID();
     const assistantId = crypto.randomUUID();
 
+    const sendMode = mode;
+    const steps = sendMode === "room" ? ROOM_STEPS : STEPS;
     setMessages((prev) => [
       ...prev,
-      { id: userId, role: "user", text },
-      { id: assistantId, role: "assistant", text: "", stepsComplete: 0 },
+      { id: userId, role: "user", text, mode: sendMode },
+      { id: assistantId, role: "assistant", text: "", stepsComplete: 0, mode: sendMode },
     ]);
 
     // Animate through steps while the API call is in progress
     let stepIdx = 0;
     const stepTimer = setInterval(() => {
-      if (stepIdx < STEPS.length - 1) {
+      if (stepIdx < steps.length - 1) {
         stepIdx++;
         setMessages((prev) =>
           prev.map((m) =>
@@ -903,6 +977,39 @@ export default function AICopilotPanel({
         );
       }
     }, 650);
+
+    if (sendMode === "room") {
+      try {
+        if (!roomId) throw new Error("Select a room before designing it.");
+        const roomDesign = await apiClient.post<RoomDesignResponse>(`/projects/${projectId}/ai-copilot`, {
+          prompt: text,
+          mode: "room_design",
+          roomId,
+        });
+        clearInterval(stepTimer);
+        // Preview only — Room Design is never auto-persisted.
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? { ...m, stepsComplete: steps.length, roomDesign, roomApply: { status: "idle" }, done: true, text: "" }
+              : m,
+          ),
+        );
+      } catch (err: unknown) {
+        clearInterval(stepTimer);
+        const msg = err instanceof Error ? err.message : "AI service error. Try again.";
+        const details =
+          err instanceof ApiError && Array.isArray(err.details) ? (err.details as unknown[]).map(String) : undefined;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId ? { ...m, stepsComplete: undefined, error: msg, errorDetails: details, text: "" } : m,
+          ),
+        );
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
 
     try {
       const result = await apiClient.post<CopilotResult>(
@@ -943,7 +1050,38 @@ export default function AICopilotPanel({
     } finally {
       setBusy(false);
     }
-  }, [input, busy, projectId, onAddCabinets]);
+  }, [input, busy, projectId, onAddCabinets, mode, roomId]);
+
+  const applyRoomDesign = useCallback(
+    async (assistantId: string, plan: RoomDesignPlan) => {
+      if (!onApplyRoomDesign) return;
+      const setApply = (roomApply: RoomDesignApplyState) =>
+        setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, roomApply } : m)));
+      setApply({ status: "applying" });
+      try {
+        const res = await onApplyRoomDesign(plan);
+        setApply({
+          status: "applied",
+          cabinets: res.cabinets.length,
+          sceneAssets: res.sceneAssets.length,
+          partsPending: res.partsPending,
+        });
+      } catch (err: unknown) {
+        const issues =
+          err instanceof ApiError && Array.isArray(err.details)
+            ? (err.details as Array<{ message?: unknown } | string>).map((i) =>
+                typeof i === "string" ? i : String(i?.message ?? ""),
+              )
+            : undefined;
+        setApply({
+          status: "error",
+          message: err instanceof Error ? err.message : "Applying the design failed. No changes were saved.",
+          issues,
+        });
+      }
+    },
+    [onApplyRoomDesign],
+  );
 
   function onKey(e: React.KeyboardEvent) {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -1011,8 +1149,71 @@ export default function AICopilotPanel({
         {/* ── Co-pilot tab ────────────────────────────────────────────────── */}
         {tab === "copilot" && (
           <>
+            <div className="flex-shrink-0 px-3 pt-3" role="radiogroup" aria-label="Design mode">
+              <div className="flex rounded-lg p-0.5" style={{ background: "#0D0F12", border: "1px solid #1E2226" }}>
+                {(
+                  [
+                    { key: "room", label: "Room Design" },
+                    { key: "cabinet", label: "Cabinet Only" },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.key}
+                    type="button"
+                    role="radio"
+                    aria-checked={mode === m.key}
+                    disabled={busy}
+                    onClick={() => setMode(m.key)}
+                    className="flex-1 py-1.5 text-xs font-semibold rounded-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c8852a]"
+                    style={{
+                      background: mode === m.key ? "#c8852a" : "transparent",
+                      color: mode === m.key ? "#fff" : "#9ca3af",
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[10px] text-gray-600 mt-1.5 leading-snug">
+                {mode === "room"
+                  ? "Plans cabinets and furniture across your real walls using assets from your library. You review before anything is added."
+                  : "Generates a cabinet elevation and adds the units to the room."}
+              </p>
+            </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-5 min-h-0">
-              {messages.length === 0 && (
+              {messages.length === 0 && mode === "room" && (
+                <div className="text-center py-8 px-2">
+                  <span className="text-4xl block mb-3" style={{ color: "#c8852a" }}>
+                    ✦
+                  </span>
+                  <p className="text-sm text-gray-300 font-semibold mb-1">Describe the room you want to design.</p>
+                  <p className="text-xs text-gray-500 leading-relaxed">
+                    CabinetFlow plans cabinetry and furniture around your walls, doors and windows.
+                  </p>
+                  <div className="mt-4 flex flex-col gap-1.5" aria-label="Starter prompts">
+                    {ROOM_STARTER_PROMPTS.map((p) => (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={() => applyStarterPrompt(p.prompt)}
+                        disabled={busy}
+                        className="text-left text-xs text-gray-300 hover:text-white rounded-lg px-3 py-2 transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c8852a]"
+                        style={{ background: "#1A1E26", border: "1px solid #2E3240" }}
+                      >
+                        <span style={{ color: "#c8852a" }}>✦</span> {p.label}
+                      </button>
+                    ))}
+                  </div>
+                  {!roomIsEmpty && (
+                    <p className="text-[10px] text-gray-600 mt-4 leading-relaxed">
+                      This room already has content. Room Design keeps it and designs additions around it — it never
+                      removes or replaces existing items.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {messages.length === 0 && mode === "cabinet" && (
                 <div className="text-center py-10 px-2">
                   <span className="text-4xl block mb-3" style={{ color: "#c8852a" }}>
                     ✦
@@ -1087,7 +1288,7 @@ export default function AICopilotPanel({
                       {/* Processing steps */}
                       {!msg.done && !msg.error && msg.stepsComplete !== undefined && (
                         <div className="space-y-2">
-                          {STEPS.map((step, i) => {
+                          {(msg.mode === "room" ? ROOM_STEPS : STEPS).map((step, i) => {
                             const done   = (msg.stepsComplete ?? 0) > i;
                             const active = (msg.stepsComplete ?? 0) === i;
                             return (
@@ -1123,6 +1324,15 @@ export default function AICopilotPanel({
                         </div>
                       )}
 
+                      {/* Room Design preview */}
+                      {msg.done && msg.roomDesign && (
+                        <RoomDesignResult
+                          response={msg.roomDesign}
+                          applyState={msg.roomApply ?? { status: "idle" }}
+                          onApply={(plan) => void applyRoomDesign(msg.id, plan)}
+                        />
+                      )}
+
                       {/* Result */}
                       {msg.done && msg.result && (
                         <div className="space-y-3">
@@ -1149,6 +1359,11 @@ export default function AICopilotPanel({
                           }}
                         >
                           {msg.error}
+                          {msg.errorDetails?.slice(0, 4).map((d, i) => (
+                            <p key={i} className="text-[10px] opacity-80 mt-1 break-words">
+                              • {d}
+                            </p>
+                          ))}
                         </div>
                       )}
                     </div>
@@ -1167,7 +1382,7 @@ export default function AICopilotPanel({
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={onKey}
-                  placeholder="Describe any room design…"
+                  placeholder={mode === "room" ? "Describe the room you want to design…" : "Describe the cabinets you want…"}
                   disabled={busy}
                   rows={2}
                   className="flex-1 resize-none text-sm text-white placeholder-gray-600 rounded-lg px-3 py-2 outline-none border border-[#3A4250] focus:border-[#c8852a] focus:ring-2 focus:ring-[#c8852a]/30 transition-all"

@@ -15,7 +15,9 @@ class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
-    public code?: string
+    public code?: string,
+    /** Optional structured error payload (e.g. room-design planner issues). */
+    public details?: unknown
   ) {
     super(message);
     this.name = "ApiError";
@@ -117,9 +119,9 @@ async function parseError(res: Response): Promise<ApiError> {
   const text = await res.text().catch(() => "");
   if (text.length > 0) {
     try {
-      const j = JSON.parse(text) as { error?: string; code?: string };
+      const j = JSON.parse(text) as { error?: string; code?: string; issues?: unknown };
       if (j && typeof j.error === "string") {
-        return new ApiError(j.error, res.status, j.code);
+        return new ApiError(j.error, res.status, j.code, j.issues);
       }
     } catch {
       // Not JSON — fall through to raw-text surfacing.

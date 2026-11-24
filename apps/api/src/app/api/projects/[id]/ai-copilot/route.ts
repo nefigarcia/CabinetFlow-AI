@@ -10,6 +10,7 @@ import {
   FORBIDDEN_MESSAGE_ASSIGN,
 } from "@/lib/authz";
 import { compileGeometry, repairLayout, type CompiledGeometry, type CabinetSpecInput } from "@woodcraft/shared";
+import { generateRoomDesign } from "@/lib/room-design-ai";
 
 type CabinetType = "base" | "wall" | "tall" | "corner" | "drawer_base" | "sink_base" | "island";
 
@@ -346,10 +347,27 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   });
   if (!project) return apiError("Project not found", 404);
 
-  const body = (await req.json()) as { prompt: string };
+  const body = (await req.json()) as { prompt: string; mode?: string; roomId?: string };
   if (!body.prompt?.trim()) return apiError("prompt is required");
 
   const client = getOpenAI();
+
+  // ROOM DESIGN mode — whole-room space planning (preview only; persisted
+  // later via apply-design-plan). Absent / any other mode keeps the legacy
+  // cabinet-generation path below byte-for-byte.
+  if (body.mode === "room_design") {
+    if (typeof body.roomId !== "string" || !body.roomId) {
+      return apiError("roomId is required for room design", 422, "VALIDATION_ERROR");
+    }
+    return generateRoomDesign({
+      prisma,
+      client,
+      orgId,
+      projectId: project.id,
+      roomId: body.roomId,
+      prompt: body.prompt,
+    });
+  }
 
   // Finish style → assertive image-model description with negative cues to
   // override gpt-image-1's warm-oak default bias for "living room" scenes.

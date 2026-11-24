@@ -19,6 +19,7 @@ export type CabinetFlowEvent =
   | "CabinetFlow_AIStarterUsed"
   | "CabinetFlow_RoomShapeEditorOpened"
   | "CabinetFlow_FirstCabinetCreated"
+  | "CabinetFlow_RoomDesignApplied"
   | "CabinetFlow_Activated";
 
 type EventParams = Record<string, string | number | boolean>;
