@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { Analytics } from "@vercel/analytics/next";
 import { MetaPixel } from "@/components/analytics/MetaPixel";
+import { VercelAnalytics } from "@/components/analytics/VercelAnalytics";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -22,7 +22,7 @@ export default function RootLayout({
           <MetaPixel />
         </Suspense>
         {children}
-        <Analytics />
+        <VercelAnalytics />
       </body>
     </html>
   );

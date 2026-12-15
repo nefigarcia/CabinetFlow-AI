@@ -12,6 +12,7 @@ import { syncParts } from "@/lib/parts";
 import { prismaCabinetParameterRefLookup } from "@/lib/cabinet-parameters";
 import { placementToColumns, serializeSceneAssetInstance } from "@/lib/sceneAssetSerializer";
 import { loadRoomDesignInputs, logRoomDesign } from "@/lib/room-design";
+import { recordFirstCabinetMilestone } from "@/lib/account/milestones";
 import type { Cabinet as PrismaCabinet, SceneAssetInstance as PrismaSceneAssetInstance } from "@woodcraft/db";
 import {
   gateCabinetParametersWrite,
@@ -43,7 +44,7 @@ import {
 type Params = { params: { id: string; roomId: string } };
 
 export async function POST(req: NextRequest, { params }: Params) {
-  const { orgId, role } = getContext(req);
+  const { orgId, role, userId } = getContext(req);
   if (!orgId) return apiError("Unauthorized", 401);
   if (!canMutateDesignContent(role)) {
     return apiError(FORBIDDEN_MESSAGE_ASSIGN, 403, FORBIDDEN_CODE);
@@ -117,6 +118,8 @@ export async function POST(req: NextRequest, { params }: Params) {
 
   // External service — outside the transaction, non-fatal per cabinet.
   let partsPending = 0;
+  if (created.cabinets.length > 0) await recordFirstCabinetMilestone(orgId, userId);
+
   const cabinets = [];
   for (const cabinet of created.cabinets) {
     const geometry = await cadService

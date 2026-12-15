@@ -1,46 +1,30 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
-import { apiError, ok } from "@/lib/errors";
-import { isPlatformAdmin } from "@/lib/scenePlatformAdmin";
-import type { UserRole } from "@woodcraft/shared";
+import { ok } from "@/lib/errors";
+import { getAccountDeps } from "@/lib/account/deps";
+import { withAccountErrors } from "@/lib/account/errors";
+import { requireActiveSession, toAuthUser } from "@/lib/account/session";
 
-// Middleware verifies access token and sets x-user-id + x-org-id headers.
+// Middleware verifies the access token; this route also enforces the
+// session version so a session revoked by a password reset is rejected.
+
 export async function GET(req: NextRequest) {
-  const userId = req.headers.get("x-user-id");
-  if (!userId) return apiError("Unauthorized", 401);
+  return withAccountErrors(async () => {
+    const deps = getAccountDeps();
+    const user = await requireActiveSession(deps, req);
+    const googleLinked = await deps.store.hasIdentity(user.id, "google");
 
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: {
-      id: true,
-      email: true,
-      firstName: true,
-      lastName: true,
-      role: true,
-      orgId: true,
-      lastLoginAt: true,
-      createdAt: true,
-      org: {
-        select: {
-          id: true,
-          name: true,
-          slug: true,
-          plan: true,
-          createdAt: true,
-        },
+    // isPlatformAdmin is server-derived — the client uses it only to
+    // decide whether to surface admin controls. Every SYSTEM write path
+    // re-checks the same predicate independently.
+    return ok({
+      user: {
+        ...toAuthUser(user),
+        lastLoginAt: user.lastLoginAt,
+        createdAt: user.createdAt,
+        hasPassword: user.passwordHash !== null,
+        googleLinked,
+        org: user.org,
       },
-    },
+    });
   });
-
-  if (!user) return apiError("User not found", 404);
-
-  // Server-derived — the client uses it only to decide whether to
-  // surface admin controls. Every SYSTEM write path re-checks the same
-  // predicate independently.
-  const platformAdmin = isPlatformAdmin({
-    role: user.role as UserRole,
-    email: user.email,
-  });
-
-  return ok({ user: { ...user, isPlatformAdmin: platformAdmin } });
 }

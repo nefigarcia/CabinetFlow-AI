@@ -14,6 +14,8 @@ interface AuthState {
     refreshToken: string
   ) => void;
   setTokens: (accessToken: string, refreshToken: string) => void;
+  /** Merge server-confirmed fields (e.g. emailVerified) into the user. */
+  updateUser: (patch: Partial<AuthUser>) => void;
   logout: () => void;
 }
 
@@ -29,6 +31,8 @@ export const useAuthStore = create<AuthState>()(
         set({ user, org, accessToken, refreshToken }),
 
       setTokens: (accessToken, refreshToken) => set({ accessToken, refreshToken }),
+
+      updateUser: (patch) => set((s) => (s.user ? { user: { ...s.user, ...patch } } : {})),
 
       logout: () =>
         set({ user: null, org: null, accessToken: null, refreshToken: null }),

@@ -6,6 +6,8 @@ import Link from "next/link";
 import { useAuthStore } from "@/store/auth";
 import { NotificationBell } from "@/components/layout/NotificationBell";
 import { SearchBar } from "@/components/layout/SearchBar";
+import { ActivityTracker } from "@/components/account/ActivityTracker";
+import { EmailVerificationBanner } from "@/components/account/EmailVerificationBanner";
 
 const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: "▦" },
@@ -25,9 +27,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   useEffect(() => { setMounted(true); }, []);
 
-  // Redirect unauthenticated users
+  // Redirect unauthenticated users, preserving the intended internal
+  // destination (e.g. a project link from an onboarding email). /login
+  // re-validates it with safeReturnTo before using it.
   useEffect(() => {
-    if (mounted && !user) router.replace("/login");
+    if (!mounted || user) return;
+    const dest = `${window.location.pathname}${window.location.search}`;
+    router.replace(dest && dest !== "/dashboard" ? `/login?returnTo=${encodeURIComponent(dest)}` : "/login");
   }, [mounted, user, router]);
 
   // Close sidebar on every navigation
@@ -46,6 +52,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   if (isEditor) {
     return (
       <div className="flex h-screen bg-surface text-white overflow-hidden">
+        <ActivityTracker />
         <main className="flex-1 overflow-hidden">{children}</main>
       </div>
     );
@@ -223,6 +230,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       {/* ── Main column ───────────────────────────────────────────────────── */}
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
+        <ActivityTracker />
+        <EmailVerificationBanner />
 
         {/* Top bar */}
         <div

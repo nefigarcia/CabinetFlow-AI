@@ -22,6 +22,7 @@ interface Analytics {
   trackMetaCustomEvent(event: string): void;
   trackMetaCustomEventOnce(event: string, dedupeKey?: string, options?: { persist?: boolean }): void;
   trackFirstCabinetActivation(): void;
+  trackCompleteRegistration(response: { isNewAccount?: boolean; user: { id: string } }): void;
 }
 const ANALYTICS_MODULE = resolve(WEB, "lib/analytics.ts");
 
@@ -124,20 +125,77 @@ describe("lib/analytics — safe Meta Pixel helpers", () => {
   });
 });
 
-describe("registration → onboarding", () => {
-  const src = read("app/(auth)/register/page.tsx");
-
-  it("keeps CompleteRegistration (via the helper) after a successful /auth/register", () => {
-    const post = src.indexOf('apiClient.post<AuthResponse>("/auth/register", form)');
-    const track = src.indexOf('trackMetaEvent("CompleteRegistration")');
-    expect(post).toBeGreaterThan(0);
-    expect(track).toBeGreaterThan(post);
-    expect(src).not.toMatch(/window\.fbq/);
+describe("CompleteRegistration — only after a verified NEW account", () => {
+  beforeEach(() => {
+    delete (globalThis as { window?: unknown }).window;
+  });
+  afterEach(() => {
+    delete (globalThis as { window?: unknown }).window;
   });
 
-  it("routes new accounts to /onboarding after setAuth", () => {
-    expect(src.indexOf('router.push("/onboarding")')).toBeGreaterThan(src.indexOf("setAuth(res.user"));
-    expect(src).not.toMatch(/router\.push\("\/dashboard"\)/);
+  it("fires once for isNewAccount=true, with no params, and never again for the same account", async () => {
+    const storage = new Map<string, string>();
+    const fbq = vi.fn();
+    installWindow({ fbq, storage });
+    let a = await freshAnalytics();
+    a.trackCompleteRegistration({ isNewAccount: true, user: { id: "u1" } });
+    a.trackCompleteRegistration({ isNewAccount: true, user: { id: "u1" } }); // double handler run
+    expect(fbq.mock.calls).toEqual([["track", "CompleteRegistration"]]);
+    // Page refresh: fresh module, same localStorage → no refire.
+    a = await freshAnalytics();
+    a.trackCompleteRegistration({ isNewAccount: true, user: { id: "u1" } });
+    expect(fbq).toHaveBeenCalledTimes(1);
+  });
+
+  it("never fires for existing-account responses (login, Google returning user, linking)", async () => {
+    const fbq = vi.fn();
+    installWindow({ fbq });
+    const a = await freshAnalytics();
+    a.trackCompleteRegistration({ isNewAccount: false, user: { id: "u2" } });
+    a.trackCompleteRegistration({ user: { id: "u3" } });
+    expect(fbq).not.toHaveBeenCalled();
+  });
+});
+
+describe("registration → verification → onboarding wiring", () => {
+  const register = read("app/(auth)/register/page.tsx");
+  const verify = read("app/(auth)/verify-email/page.tsx");
+  const googleComplete = read("app/(auth)/register/complete/page.tsx");
+  const login = read("app/(auth)/login/page.tsx");
+  const googleHook = read("components/auth/useGoogleAuth.ts");
+
+  it("register only starts verification — no tokens, no CompleteRegistration", () => {
+    expect(register).toMatch(/apiClient\.post<RegistrationStartedResponse>\("\/auth\/register", form\)/);
+    expect(register).not.toMatch(/trackCompleteRegistration\(|trackMetaEvent\(/);
+    expect(register).not.toMatch(/setAuth\(/);
+    expect(register.indexOf('router.push("/verify-email")')).toBeGreaterThan(register.indexOf('"/auth/register"'));
+  });
+
+  it("verify-email fires CompleteRegistration only after the successful verify + setAuth", () => {
+    const post = verify.indexOf('"/auth/verify-email"');
+    const auth = verify.indexOf("setAuth(res.user");
+    const track = verify.indexOf("trackCompleteRegistration(res)");
+    expect(post).toBeGreaterThan(0);
+    expect(auth).toBeGreaterThan(post);
+    expect(track).toBeGreaterThan(auth);
+    expect(track).toBeLessThan(verify.indexOf("} catch (err)"));
+    expect(verify.indexOf('router.replace("/onboarding")')).toBeGreaterThan(track);
+    // Resending a code never tracks.
+    const resend = verify.slice(verify.indexOf("async function resend"));
+    expect(resend.slice(0, resend.indexOf("if (flow === undefined)"))).not.toMatch(/track/);
+  });
+
+  it("Google completion fires it only after the account is created", () => {
+    const post = googleComplete.indexOf('"/auth/google/complete"');
+    const track = googleComplete.indexOf("trackCompleteRegistration(res)");
+    expect(post).toBeGreaterThan(0);
+    expect(track).toBeGreaterThan(post);
+    expect(googleComplete.indexOf('router.replace("/onboarding")')).toBeGreaterThan(track);
+  });
+
+  it("login and Google sign-in (existing users / linking) never fire it", () => {
+    expect(login).not.toMatch(/trackCompleteRegistration\(|trackMetaEvent\(/);
+    expect(googleHook).not.toMatch(/trackCompleteRegistration\(|trackMetaEvent\(/);
   });
 });
 

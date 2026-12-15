@@ -9,6 +9,7 @@ import {
   FORBIDDEN_MESSAGE_ASSIGN,
 } from "@/lib/authz";
 import { runQuickStart } from "@woodcraft/shared";
+import { recordFirstProjectMilestone } from "@/lib/account/milestones";
 
 // POST /api/onboarding/quick-start
 //
@@ -18,7 +19,7 @@ import { runQuickStart } from "@woodcraft/shared";
 // (no cabinets, quotes, materials, CNC data, profiles, org defaults).
 
 export async function POST(req: NextRequest): Promise<Response> {
-  const { orgId, role } = getContext(req);
+  const { orgId, role, userId } = getContext(req);
   if (!orgId) return apiError("Unauthorized", 401);
   if (!canMutateDesignContent(role)) {
     return apiError(FORBIDDEN_MESSAGE_ASSIGN, 403, FORBIDDEN_CODE);
@@ -31,5 +32,6 @@ export async function POST(req: NextRequest): Promise<Response> {
   if (!parsed.success) return apiError(parsed.error, 422, "VALIDATION_ERROR");
 
   const result = await runQuickStart(prisma, orgId, parsed.data);
+  await recordFirstProjectMilestone(orgId, userId);
   return ok(result, 201);
 }

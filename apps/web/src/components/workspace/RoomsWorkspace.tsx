@@ -37,6 +37,7 @@ import {
   trackMetaCustomEvent,
   trackMetaCustomEventOnce,
 } from "@/lib/analytics";
+import { reportActivity } from "@/lib/activity";
 import { useDrawWallKeyboard } from "./architecture/draw-actions";
 
 // RoomsWorkspace — the premium workspace shell.
@@ -119,6 +120,8 @@ export function RoomsWorkspace({ projectId }: Props) {
   // local only — no identifier is sent to Meta).
   useEffect(() => {
     trackMetaCustomEventOnce("CabinetFlow_EditorOpened", `editor-opened:${projectId}`);
+    // Server-side measurement (one per user per day on the API).
+    void reportActivity("editor_opened");
   }, [projectId]);
 
   const [leftOpen, setLeftOpen] = useState(false);

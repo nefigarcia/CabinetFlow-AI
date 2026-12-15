@@ -81,6 +81,21 @@ export function trackMetaCustomEventOnce(
   trackMetaCustomEvent(event);
 }
 
+/** Meta `CompleteRegistration` — call ONLY with a server response that says
+ *  this request created a brand-new, verified account (`isNewAccount`).
+ *  Never on login, failed/resent verification, password reset, refresh or
+ *  account linking. The dedupe key stays in this browser (localStorage) and
+ *  is never sent to Meta; it only stops a duplicate if the same success
+ *  handler runs twice. The event carries no parameters (no PII). */
+export function trackCompleteRegistration(response: { isNewAccount?: boolean; user: { id: string } }): void {
+  if (response.isNewAccount !== true || typeof window === "undefined") return;
+  const key = `complete-registration:${response.user.id}`;
+  if (sessionKeys.has(key) || persisted(key)) return;
+  sessionKeys.add(key);
+  persist(key);
+  trackMetaEvent("CompleteRegistration");
+}
+
 /** The activation milestone: first successfully PERSISTED cabinet. Fires
  *  FirstCabinetCreated + Activated at most once per browser. */
 export function trackFirstCabinetActivation(): void {

@@ -148,6 +148,10 @@ export * from "./cabinets";
 // Project / Room / Cabinet records — no stored onboarding flags.
 export * from "./onboarding";
 
+// Account flows (verified registration, Google sign-in, password reset)
+// and onboarding-email decisions. Pure schemas + helpers only.
+export * from "./auth";
+
 // AI Space Planner (room design). Typed plan contract + deterministic
 // placement validation. Never touches manufacturing geometry.
 export * from "./roomDesign";

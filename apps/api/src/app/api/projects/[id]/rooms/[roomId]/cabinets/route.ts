@@ -8,6 +8,7 @@ import { apiError, ok } from "@/lib/errors";
 import type { Prisma } from "@woodcraft/db";
 import { gateCabinetParametersWrite } from "@woodcraft/shared";
 import { prismaCabinetParameterRefLookup } from "@/lib/cabinet-parameters";
+import { recordFirstCabinetMilestone } from "@/lib/account/milestones";
 import {
   canAssignCabinetSystems,
   FORBIDDEN_CODE,
@@ -63,7 +64,7 @@ export async function GET(req: NextRequest, { params }: Params) {
 }
 
 export async function POST(req: NextRequest, { params }: Params) {
-  const { orgId, role } = getContext(req);
+  const { orgId, role, userId } = getContext(req);
   if (!orgId) return apiError("Unauthorized", 401);
   // Same cabinet-mutation role semantics as Cabinet PATCH:
   // owner/admin/designer allowed, viewer forbidden.
@@ -109,6 +110,8 @@ export async function POST(req: NextRequest, { params }: Params) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any,
   });
+  // Org activation milestone (first persisted cabinet) — never throws.
+  await recordFirstCabinetMilestone(orgId, userId);
 
   // Call cad-service to compute initial parts (non-fatal if unavailable)
   const geometry = await cadService

@@ -8,6 +8,7 @@ import {
   FORBIDDEN_CODE,
   FORBIDDEN_MESSAGE_ASSIGN,
 } from "@/lib/authz";
+import { recordFirstProjectMilestone } from "@/lib/account/milestones";
 
 export async function GET(req: NextRequest) {
   const { orgId } = getContext(req);
@@ -43,7 +44,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const { orgId, role } = getContext(req);
+  const { orgId, role, userId } = getContext(req);
   if (!canMutateDesignContent(role)) {
     return apiError(FORBIDDEN_MESSAGE_ASSIGN, 403, FORBIDDEN_CODE);
   }
@@ -68,5 +69,6 @@ export async function POST(req: NextRequest) {
     },
   });
 
+  await recordFirstProjectMilestone(orgId, userId);
   return ok(project, 201);
 }

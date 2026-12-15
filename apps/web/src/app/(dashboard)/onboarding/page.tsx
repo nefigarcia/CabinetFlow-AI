@@ -9,6 +9,7 @@ import { useAuthStore } from "@/store/auth";
 import { canMutateDesignContent } from "@/lib/authz";
 import { trackMetaCustomEvent, trackMetaCustomEventOnce } from "@/lib/analytics";
 import { continueDesigningHref, useActivationStatus } from "@/hooks/useActivationStatus";
+import { reportActivity } from "@/lib/activity";
 
 // First-run Quick Start: Client + Project + Room in one step, then straight
 // into the visual editor. Status is server-derived; established users
@@ -37,7 +38,10 @@ export default function OnboardingPage() {
   const showForm = !loading && canDesign && !activated && (!continueHref || startNew);
 
   useEffect(() => {
-    if (showForm) trackMetaCustomEventOnce("CabinetFlow_OnboardingViewed", "onboarding-viewed");
+    if (!showForm) return;
+    trackMetaCustomEventOnce("CabinetFlow_OnboardingViewed", "onboarding-viewed");
+    // Server-side measurement (deduplicated per user on the API).
+    void reportActivity("onboarding_viewed");
   }, [showForm]);
 
   async function handleSubmit(e: React.FormEvent) {

@@ -3,6 +3,7 @@
 import Script from "next/script";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
+import { isSensitivePath } from "@/lib/auth-flow";
 
 const PIXEL_ID = process.env.NEXT_PUBLIC_META_PIXEL_ID;
 
@@ -16,12 +17,16 @@ export function MetaPixel() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  useEffect(() => {
-    if (!PIXEL_ID || typeof window.fbq !== "function") return;
-    window.fbq("track", "PageView");
-  }, [pathname, searchParams]);
+  // Pages that may carry a secret in the URL (reset token, unsubscribe
+  // token) or a sign-up flow never load or fire the pixel.
+  const sensitive = isSensitivePath(pathname);
 
-  if (!PIXEL_ID) return null;
+  useEffect(() => {
+    if (!PIXEL_ID || sensitive || typeof window.fbq !== "function") return;
+    window.fbq("track", "PageView");
+  }, [pathname, searchParams, sensitive]);
+
+  if (!PIXEL_ID || sensitive) return null;
 
   return (
     <>

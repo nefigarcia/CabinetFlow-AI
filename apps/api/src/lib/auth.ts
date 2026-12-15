@@ -50,6 +50,20 @@ export async function comparePassword(
   return bcrypt.compare(plain, hash);
 }
 
+// A real bcrypt hash (cost 12) of a random value, computed once. Comparing
+// against it when the account is missing — or has no password (Google-only)
+// — keeps response timing equal to a genuine wrong-password attempt.
+let dummyHashPromise: Promise<string> | null = null;
+export function dummyPasswordHash(): Promise<string> {
+  dummyHashPromise ??= bcrypt.hash(`dummy:${Math.random()}:${Date.now()}`, 12);
+  return dummyHashPromise;
+}
+
+/** Session version carried by a token; legacy tokens have none (→ 0). */
+export function tokenSessionVersion(payload: { sv?: unknown }): number {
+  return typeof payload.sv === "number" && Number.isInteger(payload.sv) ? payload.sv : 0;
+}
+
 export const hashToken = hashPassword;
 export const compareToken = comparePassword;
 

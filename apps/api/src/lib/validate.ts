@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   HARDWARE_TYPES,
+  registerRequestSchema,
   quickStartSchema,
   sceneAssetInstanceCreateSchema,
   sceneAssetInstanceUpdateSchema,
@@ -8,16 +9,11 @@ import {
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
-export const registerSchema = z.object({
-  email: z.string().email("Invalid email address"),
-  password: z.string().min(8, "Password must be at least 8 characters"),
-  firstName: z.string().min(1, "First name is required").max(100),
-  lastName: z.string().min(1, "Last name is required").max(100),
-  orgName: z.string().min(2, "Company name must be at least 2 characters").max(255),
-});
+// Canonical rules live in @woodcraft/shared (also used by the web form).
+export const registerSchema = registerRequestSchema;
 
 export const loginSchema = z.object({
-  email: z.string().email("Invalid email address"),
+  email: z.string().trim().email("Invalid email address"),
   password: z.string().min(1, "Password is required"),
 });
 
