@@ -36,6 +36,22 @@ export function FormNotice({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** Shown wherever a code is emailed: new sending domains often land in
+ *  spam / junk (especially Outlook / Hotmail) until reputation builds. */
+export function SpamHint({ compact = false }: { compact?: boolean }) {
+  return (
+    <div
+      role="note"
+      className={`rounded-lg border border-surface-300 bg-surface-100 text-gray-300 ${
+        compact ? "p-2 text-xs mb-3" : "p-3 text-sm mb-6"
+      }`}
+    >
+      <span className="font-medium text-white">Don&apos;t see the email?</span> Check your <strong>spam</strong> or{" "}
+      <strong>junk</strong> folder, and mark it &ldquo;Not spam&rdquo; so future emails from CabinetFlow reach your inbox.
+    </div>
+  );
+}
+
 /** Seconds remaining until `iso` (0 when passed). Re-renders every second. */
 export function useCountdown(iso: string | null | undefined): number {
   const target = iso ? Date.parse(iso) : 0;

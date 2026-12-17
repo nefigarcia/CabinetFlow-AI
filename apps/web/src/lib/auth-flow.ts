@@ -19,8 +19,6 @@ export interface GoogleSignupFlow {
   emailMasked: string;
   firstName: string;
   lastName: string;
-  requiresEmailCode: boolean;
-  resendAvailableAt: string | null;
   returnTo?: string;
 }
 

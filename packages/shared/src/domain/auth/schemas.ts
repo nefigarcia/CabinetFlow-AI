@@ -65,8 +65,6 @@ export const googleCompleteRequestSchema = z.object({
   firstName: nameSchema("First name"),
   lastName: nameSchema("Last name"),
   orgName: orgNameSchema,
-  /** Required only when Google is not authoritative for the mailbox. */
-  code: verificationCodeSchema.optional(),
 });
 
 export const forgotPasswordRequestSchema = z.object({

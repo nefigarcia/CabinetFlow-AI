@@ -94,9 +94,5 @@ export type GoogleAuthResponse =
       emailMasked: string;
       firstName: string;
       lastName: string;
-      /** True when Google is not authoritative for the mailbox and a code
-       *  was emailed that must accompany the completion request. */
-      requiresEmailCode: boolean;
-      resendAvailableAt: string | null;
     }
   | { status: "link_required"; emailMasked: string };

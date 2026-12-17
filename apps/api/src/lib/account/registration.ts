@@ -128,7 +128,7 @@ export async function resendRegistrationCode(
   ip: string,
 ): Promise<RegistrationStartedResponse> {
   const pending = await loadLivePending(deps, registrationToken);
-  if (pending.method === "google" && pending.emailTrusted) {
+  if (pending.method === "google") {
     throw new AccountError("CODE_NOT_REQUIRED", 400, "No code is needed for this sign-up.");
   }
   await enforceLimit(deps, "resendPerIp", ip);

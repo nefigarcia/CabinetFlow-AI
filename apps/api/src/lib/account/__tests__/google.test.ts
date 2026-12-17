@@ -26,7 +26,6 @@ describe("Google sign-up / sign-in", () => {
     const start = await startGoogleSignIn(h.deps, credential(h, { sub: "g-1", email: "New.User@gmail.com", givenName: "Nia", familyName: "Ng" }), IP);
     expect(start.status).toBe("needs_profile");
     if (start.status !== "needs_profile") return;
-    expect(start.requiresEmailCode).toBe(false);
     expect(start.firstName).toBe("Nia");
     expect(h.store.users).toHaveLength(0);
 
@@ -103,24 +102,20 @@ describe("Google sign-up / sign-in", () => {
     expect(h.store.users).toHaveLength(1);
   });
 
-  it("requires a mailbox code when Google isn't authoritative for the domain", async () => {
+  it("accepts Google's verified email for any domain — no emailed code", async () => {
     const h = createHarness();
-    const start = await startGoogleSignIn(h.deps, credential(h, { sub: "g-yahoo", email: "pat@yahoo.com" }), IP);
-    if (start.status !== "needs_profile") throw new Error("expected needs_profile");
-    expect(start.requiresEmailCode).toBe(true);
-    const mailed = h.email.codeFromLast();
-    const base = { registrationToken: start.registrationToken, firstName: "Pat", lastName: "Y", orgName: "Pat Shop" };
-    expect(await code(completeGoogleRegistration(h.deps, base, IP))).toBe("CODE_REQUIRED");
-    const wrong = mailed === "000000" ? "111111" : "000000";
-    expect(await code(completeGoogleRegistration(h.deps, { ...base, code: wrong }, IP))).toBe("INVALID_CODE");
-    const done = await completeGoogleRegistration(h.deps, { ...base, code: mailed }, IP);
+    const start = await startGoogleSignIn(h.deps, credential(h, { sub: "g-hotmail", email: "pat@hotmail.com" }), IP);
+    expect(start.status).toBe("needs_profile");
+    if (start.status !== "needs_profile") return;
+    expect(h.email.sent).toHaveLength(0);
+    expect(h.store.challenges).toHaveLength(0);
+    const done = await completeGoogleRegistration(
+      h.deps,
+      { registrationToken: start.registrationToken, firstName: "Pat", lastName: "H", orgName: "Pat Shop" },
+      IP,
+    );
     expect(done.isNewAccount).toBe(true);
-  });
-
-  it("treats a matching Workspace hosted domain as authoritative", async () => {
-    const h = createHarness();
-    const start = await startGoogleSignIn(h.deps, credential(h, { sub: "g-ws", email: "lee@acme-cabinets.com", hostedDomain: "acme-cabinets.com" }), IP);
-    expect(start.status === "needs_profile" && start.requiresEmailCode).toBe(false);
+    expect(h.store.users[0]!.emailVerifiedAt).not.toBeNull();
   });
 
   it("links Google to the signed-in user; refuses an identity owned by someone else", async () => {

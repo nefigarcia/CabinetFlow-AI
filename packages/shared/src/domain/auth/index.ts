@@ -2,7 +2,7 @@
 // password reset) and onboarding-email decisions. Pure — no Prisma, no
 // crypto, no network — so the web app can import the same schemas.
 
-export { isGoogleAuthoritativeEmail, maskEmail, normalizeEmail } from "./email";
+export { maskEmail, normalizeEmail } from "./email";
 
 export {
   ACTIVITY_EVENTS,

@@ -19,19 +19,3 @@ export function maskEmail(email: string): string {
   const visible = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
   return `${visible}•••@${domain}`;
 }
-
-const GOOGLE_CONSUMER_DOMAINS = new Set(["gmail.com", "googlemail.com"]);
-
-/** True when Google is authoritative for the mailbox behind a verified
- *  Google ID token: consumer Gmail addresses, or Google Workspace accounts
- *  (the ID token carries an `hd` hosted-domain claim matching the email's
- *  domain). For any other address — e.g. a Google account registered with
- *  a Yahoo or company address — `email_verified` only proves Google once
- *  checked it, so CabinetFlow requires its own mailbox code. */
-export function isGoogleAuthoritativeEmail(email: string, hostedDomain?: string | null): boolean {
-  const normalized = normalizeEmail(email);
-  const domain = normalized.slice(normalized.lastIndexOf("@") + 1);
-  if (GOOGLE_CONSUMER_DOMAINS.has(domain)) return true;
-  if (hostedDomain && hostedDomain.trim().toLowerCase() === domain) return true;
-  return false;
-}

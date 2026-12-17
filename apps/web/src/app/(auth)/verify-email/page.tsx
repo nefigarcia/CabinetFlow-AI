@@ -9,7 +9,7 @@ import { clearSignupFlow, readSignupFlow, saveSignupFlow, type EmailSignupFlow }
 import { trackCompleteRegistration } from "@/lib/analytics";
 import { useAuthStore } from "@/store/auth";
 import { CodeInput } from "@/components/auth/CodeInput";
-import { AuthShell, FormError, authButtonCls, errorCode, errorMessage, useCountdown } from "@/components/auth/AuthUi";
+import { AuthShell, FormError, SpamHint, authButtonCls, errorCode, errorMessage, useCountdown } from "@/components/auth/AuthUi";
 
 // Step 2 of verified registration. The flow token + masked address come
 // from sessionStorage (never the URL). Success creates the account, signs
@@ -77,7 +77,7 @@ export default function VerifyEmailPage() {
       saveSignupFlow(next);
       setFlow(next);
       setCode("");
-      setInfo(`We sent a new code to ${res.emailMasked}. Earlier codes no longer work.`);
+      setInfo(`We sent a new code to ${res.emailMasked}. Earlier codes no longer work. Check your spam or junk folder if it doesn't arrive.`);
     } catch (err) {
       setErrCode(errorCode(err));
       setError(errorMessage(err, "We couldn't send a new code. Please try again."));
@@ -110,6 +110,7 @@ export default function VerifyEmailPage() {
         We sent a 6-digit code to <span className="text-white font-medium">{flow.emailMasked}</span>. Enter it below to
         create your account. The code expires in 10 minutes.
       </p>
+      <SpamHint />
 
       <form
         onSubmit={(e) => {
@@ -153,7 +154,7 @@ export default function VerifyEmailPage() {
       <div className="mt-6 flex flex-col gap-2 text-sm">
         {!needsNewCode && !alreadyDone && (
           <p className="text-gray-400">
-            Didn&apos;t get it? Check spam, or{" "}
+            Still nothing after a minute?{" "}
             {resendIn > 0 ? (
               <span className="text-gray-500">resend in {resendIn}s</span>
             ) : (

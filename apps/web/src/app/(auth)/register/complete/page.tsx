@@ -3,22 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import {
-  googleCompleteRequestSchema,
-  type CompletedRegistrationResponse,
-  type RegistrationStartedResponse,
-} from "@woodcraft/shared";
+import { googleCompleteRequestSchema, type CompletedRegistrationResponse } from "@woodcraft/shared";
 import { apiClient } from "@/lib/api";
-import { clearSignupFlow, readSignupFlow, saveSignupFlow, type GoogleSignupFlow } from "@/lib/auth-flow";
+import { clearSignupFlow, readSignupFlow, type GoogleSignupFlow } from "@/lib/auth-flow";
 import { trackCompleteRegistration } from "@/lib/analytics";
 import { useAuthStore } from "@/store/auth";
-import { CodeInput } from "@/components/auth/CodeInput";
-import { AuthShell, FormError, authButtonCls, authInputCls, errorCode, errorMessage, useCountdown } from "@/components/auth/AuthUi";
+import { AuthShell, FormError, authButtonCls, authInputCls, errorCode, errorMessage } from "@/components/auth/AuthUi";
 
 // Google sign-up, final step: confirm name (prefilled from the VERIFIED
-// Google token on the server) and add the workshop name. When Google
-// isn't authoritative for the address, the emailed code is also required.
-// The organization + owner are created once, then Quick Start begins.
+// Google token on the server) and add the workshop name. Google has already
+// verified the email address, so no code is needed. The organization +
+// owner are created once, then Quick Start begins.
 
 export default function CompleteGoogleSignupPage() {
   const router = useRouter();
@@ -27,14 +22,10 @@ export default function CompleteGoogleSignupPage() {
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [orgName, setOrgName] = useState("");
-  const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [errCode, setErrCode] = useState<string | undefined>();
-  const [info, setInfo] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [resending, setResending] = useState(false);
   const inFlight = useRef(false);
-  const resendIn = useCountdown(flow?.resendAvailableAt ?? null);
 
   useEffect(() => {
     const f = readSignupFlow("google");
@@ -48,13 +39,7 @@ export default function CompleteGoogleSignupPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!flow || inFlight.current) return;
-    const payload = {
-      registrationToken: flow.registrationToken,
-      firstName,
-      lastName,
-      orgName,
-      ...(flow.requiresEmailCode ? { code } : {}),
-    };
+    const payload = { registrationToken: flow.registrationToken, firstName, lastName, orgName };
     const check = googleCompleteRequestSchema.safeParse(payload);
     if (!check.success) {
       setError(check.error.errors[0]?.message ?? "Please check the form.");
@@ -72,28 +57,8 @@ export default function CompleteGoogleSignupPage() {
     } catch (err) {
       setErrCode(errorCode(err));
       setError(errorMessage(err, "We couldn't finish creating your account. Please try again."));
-      if (flow.requiresEmailCode) setCode("");
       inFlight.current = false;
       setSubmitting(false);
-    }
-  }
-
-  async function resend() {
-    if (!flow || resending || resendIn > 0) return;
-    setResending(true);
-    setError(null);
-    try {
-      const res = await apiClient.post<RegistrationStartedResponse>("/auth/resend-verification", {
-        registrationToken: flow.registrationToken,
-      });
-      const next = { ...flow, resendAvailableAt: res.resendAvailableAt };
-      saveSignupFlow(next);
-      setFlow(next);
-      setInfo(`We sent a new code to ${res.emailMasked}.`);
-    } catch (err) {
-      setError(errorMessage(err, "We couldn't send a new code."));
-    } finally {
-      setResending(false);
     }
   }
 
@@ -131,28 +96,8 @@ export default function CompleteGoogleSignupPage() {
           <input id="g-org" autoComplete="organization" autoFocus value={orgName} onChange={(e) => setOrgName(e.target.value)} className={authInputCls} />
         </div>
 
-        {flow.requiresEmailCode && (
-          <div>
-            <p id="g-code-label" className="block text-sm text-gray-300 mb-1">Verification code</p>
-            <p className="text-xs text-gray-500 mb-2">
-              We emailed a 6-digit code to {flow.emailMasked} to confirm this address.
-            </p>
-            <CodeInput value={code} onChange={setCode} disabled={submitting} invalid={Boolean(error)} labelledBy="g-code-label" />
-            <p className="text-xs text-gray-500 mt-2">
-              {resendIn > 0 ? (
-                `Resend available in ${resendIn}s`
-              ) : (
-                <button type="button" onClick={resend} disabled={resending} className="text-brand-400 hover:underline">
-                  {resending ? "Sending…" : "Send a new code"}
-                </button>
-              )}
-            </p>
-          </div>
-        )}
-
         <div aria-live="polite">
           <FormError message={error} />
-          {info && <p className="text-sm text-gray-300">{info}</p>}
         </div>
 
         {errCode === "ACCOUNT_EXISTS" || errCode === "REGISTRATION_COMPLETED" ? (

@@ -1,5 +1,4 @@
 import {
-  isGoogleAuthoritativeEmail,
   maskEmail,
   normalizeEmail,
   type CompletedRegistrationResponse,
@@ -7,10 +6,7 @@ import {
   type GoogleCompleteRequestInput,
 } from "@woodcraft/shared";
 import { makeOrgSlug } from "@/lib/auth";
-import { sendSecurityEmail } from "@/lib/email/security";
-import { verificationCodeEmail } from "@/lib/email/templates";
 import { sanitizeError } from "@/lib/log";
-import { CODE_TTL_MS, RESEND_COOLDOWN_MS, checkCode, issueCode } from "./codes";
 import { hashIdentifier, randomToken, sha256Hex } from "./crypto";
 import { AccountError } from "./errors";
 import { readGoogleNonceToken, GOOGLE_NONCE_TTL_MS, type GoogleIdentityClaims } from "./google-verifier";
@@ -27,8 +23,8 @@ import type { AccountDeps } from "./deps";
 //     automatically ("link_required"); the user signs in the usual way and
 //     connects Google from Settings (authenticated linking).
 //   · New user → PendingRegistration; a short completion step collects the
-//     workshop name. If Google isn't authoritative for the mailbox (not
-//     Gmail, no matching Workspace `hd`), a 6-digit code is also required.
+//     workshop name. Google's verified `email_verified` claim is accepted as
+//     proof of mailbox ownership, so no emailed code is required.
 
 const GOOGLE_PENDING_TTL_MS = 60 * 60_000;
 
@@ -81,14 +77,13 @@ export async function startGoogleSignIn(
   await enforceLimit(deps, "googlePerIp", ip);
   const claims = await verifyGoogleCredential(deps, input.credential, input.nonceToken);
   const email = normalizeEmail(claims.email);
-  const authoritative = isGoogleAuthoritativeEmail(email, claims.hostedDomain);
   const now = deps.now();
 
   // 1. Linked identity → sign in with the existing org / role / session.
   const linked = await deps.store.findUserByIdentity("google", claims.sub);
   if (linked) {
     await deps.store.touchIdentity("google", claims.sub, now);
-    if (!linked.emailVerifiedAt && authoritative && normalizeEmail(linked.email) === email) {
+    if (!linked.emailVerifiedAt && normalizeEmail(linked.email) === email) {
       await deps.store.markEmailVerified(linked.id, now);
       linked.emailVerifiedAt = now;
     }
@@ -114,33 +109,9 @@ export async function startGoogleSignIn(
     lastName: claims.familyName?.trim().slice(0, 100) || null,
     orgName: null,
     googleSub: claims.sub,
-    emailTrusted: authoritative,
+    emailTrusted: true,
     expiresAt: new Date(now.getTime() + GOOGLE_PENDING_TTL_MS),
   });
-
-  let resendAvailableAt: string | null = null;
-  if (!authoritative) {
-    const { code, challenge } = await issueCode(
-      deps,
-      { purpose: "registration", pendingRegistrationId: pending.id },
-      email,
-    );
-    const sent = await sendSecurityEmail(deps, {
-      userId: null,
-      to: email,
-      template: "verification_code",
-      dedupeKey: `verification_code:${challenge.id}`,
-      message: verificationCodeEmail({
-        firstName: pending.firstName,
-        code,
-        expiresInMinutes: CODE_TTL_MS / 60_000,
-      }),
-    });
-    if (!sent) {
-      throw new AccountError("EMAIL_SEND_FAILED", 503, "We couldn't send the verification email right now. Please try again.");
-    }
-    resendAvailableAt = new Date(now.getTime() + RESEND_COOLDOWN_MS).toISOString();
-  }
 
   return {
     status: "needs_profile",
@@ -148,8 +119,6 @@ export async function startGoogleSignIn(
     emailMasked: maskEmail(email),
     firstName: pending.firstName ?? "",
     lastName: pending.lastName ?? "",
-    requiresEmailCode: !authoritative,
-    resendAvailableAt,
   };
 }
 
@@ -162,18 +131,10 @@ export async function completeGoogleRegistration(
   const pending = await loadLivePending(deps, input.registrationToken, "google");
   if (!pending.googleSub) throw new AccountError("REGISTRATION_NOT_FOUND", 404, "This sign-up session has expired.");
 
-  let challengeId: string | null = null;
-  if (!pending.emailTrusted) {
-    if (!input.code) {
-      throw new AccountError("CODE_REQUIRED", 400, "Enter the 6-digit code we emailed you.");
-    }
-    challengeId = await checkCode(deps, { purpose: "registration", pendingRegistrationId: pending.id }, input.code);
-  }
-
   const result = await deps.store.createAccountFromPending({
     now: deps.now(),
     pendingRegistrationId: pending.id,
-    challengeId,
+    challengeId: null,
     email: pending.email,
     passwordHash: null,
     firstName: input.firstName.trim(),

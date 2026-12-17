@@ -3,7 +3,6 @@ import {
   computeRetentionMetrics,
   decideOnboardingReminder,
   deliveryStatusFromEventType,
-  isGoogleAuthoritativeEmail,
   isPermanentBounce,
   isSubjectSafeProjectName,
   maskEmail,
@@ -27,14 +26,6 @@ describe("email helpers", () => {
   it("masks addresses for display", () => {
     expect(maskEmail("jane@example.com")).toBe("ja•••@example.com");
     expect(maskEmail("j@example.com")).toBe("j•••@example.com");
-  });
-
-  it("knows when Google is authoritative for a mailbox", () => {
-    expect(isGoogleAuthoritativeEmail("a@gmail.com")).toBe(true);
-    expect(isGoogleAuthoritativeEmail("a@googlemail.com")).toBe(true);
-    expect(isGoogleAuthoritativeEmail("a@acme.com", "acme.com")).toBe(true);
-    expect(isGoogleAuthoritativeEmail("a@acme.com", "other.com")).toBe(false);
-    expect(isGoogleAuthoritativeEmail("a@yahoo.com")).toBe(false);
   });
 });
 

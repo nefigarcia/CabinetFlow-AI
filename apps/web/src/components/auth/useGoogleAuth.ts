@@ -39,8 +39,6 @@ export function useGoogleAuth(returnTo: string) {
             emailMasked: res.emailMasked,
             firstName: res.firstName,
             lastName: res.lastName,
-            requiresEmailCode: res.requiresEmailCode,
-            resendAvailableAt: res.resendAvailableAt,
           });
           router.push("/register/complete");
           return;

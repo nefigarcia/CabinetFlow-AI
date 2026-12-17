@@ -47,7 +47,7 @@ export function EmailVerificationBanner() {
         return;
       }
       setResendAt(res.resendAvailableAt);
-      setMsg(`We sent a 6-digit code to ${res.emailMasked}.`);
+      setMsg(`We sent a 6-digit code to ${res.emailMasked} — check your spam or junk folder if you don't see it.`);
       setStep("code");
     } catch (err) {
       setError(errorMessage(err, "Couldn't send the code."));
