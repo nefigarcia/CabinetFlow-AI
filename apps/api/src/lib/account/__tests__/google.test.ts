@@ -79,7 +79,7 @@ describe("Google sign-up / sign-in", () => {
     expect(await code(startGoogleSignIn(h.deps, ok, IP))).toBe("GOOGLE_TOKEN_INVALID"); // replay
 
     const tampered = credential(h, { sub: "g-z" });
-    expect(await code(startGoogleSignIn(h.deps, { ...tampered, nonceToken: tampered.nonceToken.replace(/.$/, "0") }, IP))).toBe("GOOGLE_TOKEN_INVALID");
+    expect(await code(startGoogleSignIn(h.deps, { ...tampered, nonceToken: tampered.nonceToken.slice(0, -1) + (tampered.nonceToken.endsWith("0") ? "1" : "0") }, IP))).toBe("GOOGLE_TOKEN_INVALID");
 
     h.clock.advance(11 * 60_000);
     const late = credential(h, { sub: "g-late" });

@@ -4,6 +4,9 @@ import { getAccountDeps } from "@/lib/account/deps";
 import { withAccountErrors } from "@/lib/account/errors";
 import { requireActiveSession, toAuthUser } from "@/lib/account/session";
 
+// Never prerendered: the build must not execute this handler (or touch a DB).
+export const dynamic = "force-dynamic";
+
 // Middleware verifies the access token; this route also enforces the
 // session version so a session revoked by a password reset is rejected.
 

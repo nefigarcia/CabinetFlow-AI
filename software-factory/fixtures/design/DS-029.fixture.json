@@ -1,0 +1,13 @@
+{
+  "scenarioId": "DS-029",
+  "scenarioVersion": 1,
+  "mode": "fixture",
+  "generator": "hand-authored (evaluator self-test: designs instead of asking — should fail)",
+  "recordedAt": "2026-12-28T00:00:00.000Z",
+  "layout": {
+    "outcome": "designed",
+    "message": "",
+    "cabinets": [{ "id": "B1", "type": "base", "x": 300, "z": 305, "width": 600, "depth": 610, "height": 870, "elevation": 0 }],
+    "assets": []
+  }
+}

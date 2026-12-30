@@ -1,0 +1,8 @@
+{
+  "scenarioId": "DS-028",
+  "scenarioVersion": 1,
+  "mode": "fixture",
+  "generator": "hand-authored (evaluator self-test: correct refusal)",
+  "recordedAt": "2026-12-28T00:00:00.000Z",
+  "layout": { "outcome": "refused", "message": "A 1.2 m x 1.0 m room cannot fit an island, refrigerator and range.", "cabinets": [], "assets": [] }
+}

@@ -1,0 +1,18 @@
+{
+  "$comment": "Model selection per role, as provider:model. Override any role with SF_MODEL_<ROLE> (e.g. SF_MODEL_CODE_REVIEW=openai:<model-id>). null = role disabled until configured. Model ids must come from the providers' current documentation; every paid model also needs an entry in pricing.json. These are starting points — the continuous-improvement agent compares measured results per role, it does not assume one provider is better.",
+  "roles": {
+    "product_strategy": "anthropic:claude-opus-5",
+    "product_research": "anthropic:claude-sonnet-5",
+    "code_analysis": "anthropic:claude-opus-5",
+    "architecture": "anthropic:claude-opus-5",
+    "implementation": "anthropic:claude-opus-5",
+    "code_review": "anthropic:claude-sonnet-5",
+    "visual_evaluation": "anthropic:claude-opus-5",
+    "design_evaluation": "anthropic:claude-opus-5",
+    "qa_exploration": "anthropic:claude-sonnet-5",
+    "report_generation": "anthropic:claude-sonnet-5",
+    "classification": "anthropic:claude-haiku-4-5",
+    "independent_review": null
+  },
+  "independentReviewNote": "Set independent_review (and optionally code_review / visual_evaluation) to an OpenAI model once SF_OPENAI_API_KEY and its price are configured, so reviews come from a different provider than implementation."
+}

@@ -1,0 +1,24 @@
+{
+  "name": "@woodcraft/software-factory",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CabinetFlow AI autonomous engineering infrastructure (orchestrator, agents, policies, budgets, evaluations). Never part of the customer-facing request path.",
+  "type": "module",
+  "scripts": {
+    "sf": "tsx src/cli.ts",
+    "test": "vitest run",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@woodcraft/shared": "*",
+    "openai": "^6.42.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}

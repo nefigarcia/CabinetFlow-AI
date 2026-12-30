@@ -1,0 +1,20 @@
+{
+  "scenarioId": "DS-001",
+  "scenarioVersion": 1,
+  "mode": "fixture",
+  "generator": "hand-authored (evaluator self-test: valid single-wall run)",
+  "recordedAt": "2026-12-28T00:00:00.000Z",
+  "layout": {
+    "outcome": "designed",
+    "message": "",
+    "cabinets": [
+      { "id": "B1", "type": "drawer_base", "x": 300, "z": 305, "width": 600, "depth": 610, "height": 870, "elevation": 0 },
+      { "id": "B2", "type": "sink_base", "x": 1050, "z": 305, "width": 900, "depth": 610, "height": 870, "elevation": 0 },
+      { "id": "B3", "type": "base", "x": 1800, "z": 305, "width": 600, "depth": 610, "height": 870, "elevation": 0 },
+      { "id": "W1", "type": "wall", "x": 300, "z": 165, "width": 600, "depth": 330, "height": 760, "elevation": 1370 },
+      { "id": "W2", "type": "wall", "x": 1050, "z": 165, "width": 900, "depth": 330, "height": 760, "elevation": 1370 },
+      { "id": "W3", "type": "wall", "x": 1800, "z": 165, "width": 600, "depth": 330, "height": 760, "elevation": 1370 }
+    ],
+    "assets": []
+  }
+}

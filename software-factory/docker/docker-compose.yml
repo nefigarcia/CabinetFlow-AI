@@ -1,0 +1,27 @@
+# Run one cycle:   docker compose -f software-factory/docker/docker-compose.yml run --rm factory
+# Status:          docker compose -f software-factory/docker/docker-compose.yml run --rm factory status
+# Schedule with host cron (see docs/software-factory/OPERATIONS.md). Not deployed yet.
+services:
+  factory:
+    image: cabinetflow-factory:latest
+    build:
+      context: ../..
+      dockerfile: software-factory/docker/Dockerfile
+    env_file:
+      - ../.env            # software-factory/.env — factory credentials ONLY
+    volumes:
+      - factory-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/factory
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    pids_limit: 256
+    mem_limit: 2g
+    cpus: 1.5
+    restart: "no"
+
+volumes:
+  factory-data:

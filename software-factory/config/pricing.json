@@ -1,0 +1,8 @@
+{
+  "$comment": "USD per million tokens. A provider:model with no entry here cannot be used for paid execution (budget information unavailable). Update from the providers' official pricing pages and bump verifiedAt. OpenAI entries are intentionally absent until the operator adds verified prices.",
+  "models": {
+    "anthropic:claude-opus-5": { "inputPerMTok": 5, "outputPerMTok": 25, "source": "Anthropic API pricing (claude-api reference, cached 2026-06-24)", "verifiedAt": "2026-12-28" },
+    "anthropic:claude-sonnet-5": { "inputPerMTok": 2, "outputPerMTok": 10, "source": "Anthropic API pricing (claude-api reference, cached 2026-06-24)", "verifiedAt": "2026-12-28" },
+    "anthropic:claude-haiku-4-5": { "inputPerMTok": 1, "outputPerMTok": 5, "source": "Anthropic API pricing (claude-api reference, cached 2026-06-24)", "verifiedAt": "2026-12-28" }
+  }
+}

@@ -13,6 +13,9 @@ import type { UserRole } from "@woodcraft/shared";
 // isPlatformAdmin predicate that guards SYSTEM scene assets), evaluated
 // against the database row, not token claims. Contains aggregates only.
 
+// Never prerendered: the build must not execute this handler (or touch a DB).
+export const dynamic = "force-dynamic";
+
 export async function GET(req: NextRequest): Promise<Response> {
   return withAccountErrors(async () => {
     const deps = getAccountDeps();

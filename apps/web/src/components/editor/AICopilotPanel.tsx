@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback } from "react";
 import { ApiError, apiClient } from "@/lib/api";
+import { describeAddFailure } from "@/lib/cabinet-add-error";
 import { cabinetsToDxf, cabinetsToCabinetVisionDxf, parseDxfCabinets, downloadDxf } from "@/lib/dxf";
 import type { CompiledGeometry, RoomDesignPlan } from "@woodcraft/shared";
 import { compileGeometry } from "@woodcraft/shared";
@@ -133,6 +134,9 @@ interface ChatMsg {
   done?: boolean;
   /** Tracks the auto-add lifecycle so it survives panel/tab remounts. */
   addState?: "adding" | "done" | "error";
+  /** Set when addState is "error": what actually happened + whether a
+   *  full retry is safe (false once any cabinet was already saved). */
+  addFailure?: { message: string; canRetry: boolean };
 }
 
 export interface Props {
@@ -190,7 +194,20 @@ const TYPE_LABEL: Record<string, string> = {
   island: "Island",
 };
 
-const PIPELINE = [
+interface PipelineItem {
+  icon: string;
+  title: string;
+  description: string;
+  action: string;
+  accept: string | null;
+  kind: "file" | "sketch_to_cad" | "dxf_import" | "action";
+  /** Set when there is no real implementation. The card is shown disabled
+   *  with this explanation — it must never report a result it didn't
+   *  compute (audit SF-001: these actions used to fake success). */
+  unavailable?: string;
+}
+
+const PIPELINE: PipelineItem[] = [
   {
     icon: "📐",
     title: "Measure On → Import",
@@ -199,6 +216,8 @@ const PIPELINE = [
     action: "Upload File",
     accept: ".csv,.xml,.json",
     kind: "file" as const,
+    unavailable:
+      "Not available yet — Measure On files can't be imported into room walls today. Enter wall dimensions in the room editor.",
   },
   {
     icon: "📷",
@@ -235,6 +254,8 @@ const PIPELINE = [
     action: "Analyze Room",
     accept: null,
     kind: "action" as const,
+    unavailable:
+      "Overlaps, cabinets past wall ends and cabinets blocking doors or windows are already checked automatically — select a cabinet to see them in the Inspector. Door-swing and access-path clearance checks aren't available yet.",
   },
   {
     icon: "🔩",
@@ -244,6 +265,8 @@ const PIPELINE = [
     action: "Run Validation",
     accept: null,
     kind: "action" as const,
+    unavailable:
+      "Not available yet — CabinetFlow does not validate drilling or boring patterns. Verify boring in your CNC software before cutting.",
   },
 ];
 
@@ -416,10 +439,12 @@ function ElevationPreview({ geometry }: { geometry: CompiledGeometry }) {
 function ResultView({
   result,
   addState,
+  addFailure,
   onRetry,
 }: {
   result: CopilotResult;
   addState: "adding" | "done" | "error";
+  addFailure?: { message: string; canRetry: boolean };
   onRetry: () => void;
 }) {
   const [expanded, setExpanded] = useState<"units" | "notes" | "standards" | null>("units");
@@ -544,7 +569,15 @@ function ResultView({
 
       {/* ── Auto-add status + DXF exports ── */}
       <div className="flex gap-2 items-stretch">
-        {addState === "error" ? (
+        {addState === "error" && addFailure && !addFailure.canRetry ? (
+          <div
+            role="alert"
+            className="flex-1 py-2.5 px-3 rounded-lg text-xs font-semibold leading-relaxed"
+            style={{ background: "#ef444422", color: "#f87171", border: "1px solid #ef444444" }}
+          >
+            {addFailure.message}
+          </div>
+        ) : addState === "error" ? (
           <button
             onClick={onRetry}
             className="flex-1 py-2.5 rounded-lg text-sm font-bold transition-all"
@@ -620,7 +653,8 @@ function SketchResultView({
   result: SketchResult;
   onAdd: () => Promise<void>;
 }) {
-  const [addState, setAddState] = useState<"idle" | "adding" | "done">("idle");
+  const [addState, setAddState] = useState<"idle" | "adding" | "done" | "failed">("idle");
+  const [addError, setAddError] = useState<string | null>(null);
 
   const CONF_COLOR: Record<string, string> = {
     high: "#22c55e", medium: "#f59e0b", low: "#ef4444",
@@ -628,8 +662,16 @@ function SketchResultView({
 
   async function handle() {
     setAddState("adding");
-    try { await onAdd(); setAddState("done"); }
-    catch { setAddState("idle"); }
+    setAddError(null);
+    try {
+      await onAdd();
+      setAddState("done");
+    } catch (err) {
+      const f = describeAddFailure(err, result.cabinets.length);
+      setAddError(f.message);
+      // Only re-enable the button when nothing was saved (no duplicates).
+      setAddState(f.canRetry ? "idle" : "failed");
+    }
   }
 
   return (
@@ -682,6 +724,11 @@ function SketchResultView({
       </div>
 
       {/* Add CTA */}
+      {addError && (
+        <p role="alert" className="text-xs leading-relaxed" style={{ color: "#f87171" }}>
+          {addError}
+        </p>
+      )}
       <button
         onClick={handle}
         disabled={addState !== "idle"}
@@ -694,6 +741,8 @@ function SketchResultView({
       >
         {addState === "done"
           ? `✓ Added ${result.cabinets.length} cabinets`
+          : addState === "failed"
+          ? "Not all cabinets were added"
           : addState === "adding"
           ? "Adding cabinets…"
           : `+ Add ${result.cabinets.length} cabinets to room`}
@@ -711,9 +760,10 @@ function PipelineCard({
   action,
   accept,
   kind,
+  unavailable,
   projectId,
   onAddCabinets,
-}: (typeof PIPELINE)[0] & {
+}: PipelineItem & {
   projectId: string;
   onAddCabinets: (cabinets: AICabinetSpec[]) => Promise<void>;
 }) {
@@ -747,12 +797,9 @@ function PipelineCard({
         setResultMsg(`Loaded ${cabinets.length} unit${cabinets.length === 1 ? "" : "s"} from DXF into the 3D panel.`);
         setStatus("done");
       } else {
-        // Measure On → CSV/JSON import
-        const text = await file.text();
-        const lines = text.split("\n").filter(Boolean).length;
-        await new Promise((r) => setTimeout(r, 800));
-        setResultMsg(`Parsed ${lines} measurement records. Room walls ready to import.`);
-        setStatus("done");
+        // No importer exists for this file type — never report a parse or
+        // import that didn't happen (audit SF-001).
+        throw new Error("This import isn't available yet.");
       }
     } catch (err: unknown) {
       setStatus("error");
@@ -762,17 +809,12 @@ function PipelineCard({
     }
   }
 
-  async function handleAction() {
-    if (accept) { fileRef.current?.click(); return; }
-    setStatus("running");
-    setResultMsg(null);
-    await new Promise((r) => setTimeout(r, 1800));
-    if (title.includes("Conflict")) {
-      setResultMsg("No conflicts detected. All clearances meet KCMA A161.1 standards.");
-    } else {
-      setResultMsg("All boring patterns validated. CNC export is clear.");
-    }
-    setStatus("done");
+  // Actions without a real implementation render as unavailable. They used
+  // to wait 1.8s and then claim clearances / boring patterns were
+  // validated — fabricated engineering results (audit SF-001).
+  function handleAction() {
+    if (unavailable) return;
+    if (accept) fileRef.current?.click();
   }
 
   const isError = status === "error";
@@ -824,18 +866,28 @@ function PipelineCard({
             </div>
           )}
 
+          {unavailable && (
+            <p
+              className="mt-2 p-2 rounded text-xs leading-relaxed"
+              style={{ background: "#ffffff08", color: "#9ca3af", border: "1px solid #ffffff14" }}
+            >
+              {unavailable}
+            </p>
+          )}
+
           <button
             onClick={handleAction}
-            disabled={status === "running"}
+            disabled={status === "running" || Boolean(unavailable)}
             className="mt-2 text-xs font-semibold px-3 py-1.5 rounded-md transition-colors"
             style={{
               background: "#c8852a22",
               color: status === "running" ? "#c8852a66" : "#c8852a",
               border: "1px solid #c8852a44",
-              opacity: status === "running" ? 0.7 : 1,
+              opacity: status === "running" || unavailable ? 0.5 : 1,
+              cursor: unavailable ? "not-allowed" : undefined,
             }}
           >
-            {status === "running" ? "Analyzing…" : action}
+            {unavailable ? "Not available yet" : status === "running" ? "Analyzing…" : action}
           </button>
         </div>
       </div>
@@ -939,11 +991,12 @@ export default function AICopilotPanel({
     try {
       await onAddCabinets(normalizeFinishes(result));
       setMessages((prev) =>
-        prev.map((m) => (m.id === assistantId ? { ...m, addState: "done" } : m))
+        prev.map((m) => (m.id === assistantId ? { ...m, addState: "done", addFailure: undefined } : m))
       );
-    } catch {
+    } catch (err) {
+      const addFailure = describeAddFailure(err, result.cabinetList.length);
       setMessages((prev) =>
-        prev.map((m) => (m.id === assistantId ? { ...m, addState: "error" } : m))
+        prev.map((m) => (m.id === assistantId ? { ...m, addState: "error", addFailure } : m))
       );
     }
   }, [onAddCabinets]);
@@ -1031,9 +1084,10 @@ export default function AICopilotPanel({
         setMessages((prev) =>
           prev.map((m) => (m.id === assistantId ? { ...m, addState: "done" } : m))
         );
-      } catch {
+      } catch (err) {
+        const addFailure = describeAddFailure(err, result.cabinetList.length);
         setMessages((prev) =>
-          prev.map((m) => (m.id === assistantId ? { ...m, addState: "error" } : m))
+          prev.map((m) => (m.id === assistantId ? { ...m, addState: "error", addFailure } : m))
         );
       }
     } catch (err: unknown) {
@@ -1343,6 +1397,7 @@ export default function AICopilotPanel({
                           <ResultView
                             result={msg.result}
                             addState={msg.addState ?? "adding"}
+                            addFailure={msg.addFailure}
                             onRetry={() => void retryAdd(msg.id, msg.result!)}
                           />
                         </div>

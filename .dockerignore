@@ -1,0 +1,14 @@
+# Never ship credentials or local state into any image built from the repo root
+# (software-factory/docker/Dockerfile). Service images use their own contexts.
+**/.env
+**/.env.*
+!**/.env.example
+**/node_modules
+**/.next
+**/.turbo
+**/dist
+**/*.tsbuildinfo
+.git
+software-factory/.sf-data
+software-factory/artifacts
+public/landing

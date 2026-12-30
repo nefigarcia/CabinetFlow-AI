@@ -58,3 +58,11 @@ coverage/
 
 # Docker
 *.env.docker
+
+# Claude Code personal overrides
+.claude/settings.local.json
+
+# Software Factory operational data + local secrets (never committed)
+software-factory/.sf-data/
+software-factory/.env
+software-factory/artifacts/

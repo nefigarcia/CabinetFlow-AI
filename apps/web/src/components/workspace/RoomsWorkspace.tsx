@@ -38,6 +38,7 @@ import {
   trackMetaCustomEventOnce,
 } from "@/lib/analytics";
 import { reportActivity } from "@/lib/activity";
+import { CabinetAddError } from "@/lib/cabinet-add-error";
 import { useDrawWallKeyboard } from "./architecture/draw-actions";
 
 // RoomsWorkspace — the premium workspace shell.
@@ -192,6 +193,7 @@ export function RoomsWorkspace({ projectId }: Props) {
 
       let perimeterX = 0;
       let islandX = 0;
+      let added = 0;
 
       for (const spec of specs) {
         let posX: number;
@@ -225,7 +227,9 @@ export function RoomsWorkspace({ projectId }: Props) {
           perimeterX += spec.width;
         }
 
-        await create({
+        // `create` returns null (it never throws) when the API rejects a
+        // cabinet — count real persisted results instead of assuming success.
+        const saved = await create({
           type: spec.type,
           name: spec.name,
           width: createWidth,
@@ -236,7 +240,10 @@ export function RoomsWorkspace({ projectId }: Props) {
           posZ,
           parameters: spec.parameters,
         });
+        if (saved) added++;
       }
+
+      if (added < specs.length) throw new CabinetAddError(added, specs.length);
     },
     [create],
   );

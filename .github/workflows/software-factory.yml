@@ -1,0 +1,46 @@
+name: Software Factory (offline assessment)
+
+# Scheduled, OFFLINE engineering assessment: deterministic scan + design
+# benchmark (fixture mode) + report. Uses the deterministic mock provider —
+# no AI credentials, no spend, no production access, no issues/PRs created.
+# Live AI cycles run on the isolated VPS orchestrator, not in CI.
+on:
+  schedule:
+    - cron: "0 7 * * 1"   # Mondays 07:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: software-factory
+  cancel-in-progress: false
+
+jobs:
+  assess:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SF_DATA_DIR: .sf-data
+      SF_LIVE_AI_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - working-directory: software-factory
+        run: |
+          npx tsx src/cli.ts scan
+          npx tsx src/cli.ts eval --mode fixture
+          npx tsx src/cli.ts report > report.md
+          npx tsx src/cli.ts audit-verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: software-factory-report
+          path: |
+            software-factory/report.md
+            software-factory/.sf-data/work-items.json
+            software-factory/.sf-data/benchmarks.jsonl
+          retention-days: 14

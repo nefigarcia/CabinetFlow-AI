@@ -1,0 +1,60 @@
+name: CI
+
+# Pull-request and main-branch validation. No secrets, no deployments,
+# no production credentials. Read-only token.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Type-check & unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Type-check (web, api, software-factory)
+        run: |
+          (cd apps/web && npx tsc --noEmit)
+          (cd apps/api && npx tsc --noEmit)
+          (cd software-factory && npx tsc --noEmit)
+      - name: Unit tests
+        run: |
+          (cd packages/shared && npx vitest run)
+          (cd apps/api && npx vitest run)
+          (cd packages/asset-cli && npx vitest run)
+          (cd software-factory && npx vitest run)
+      - name: Truthfulness scan (fails on critical/high static findings)
+        working-directory: software-factory
+        run: |
+          npx tsx src/cli.ts scan | tee scan.txt
+          if grep -Eq '^(critical|high) ' scan.txt; then echo "::error::critical/high static findings"; exit 1; fi
+        env:
+          SF_DATA_DIR: .sf-data-ci
+
+  build:
+    name: Production builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build --workspace @woodcraft/api
+      - run: npm run build --workspace @woodcraft/web

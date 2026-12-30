@@ -1,0 +1,16 @@
+{
+  "scenarioId": "DS-010",
+  "scenarioVersion": 1,
+  "mode": "fixture",
+  "generator": "hand-authored (evaluator self-test: base cabinet blocks the right-wall door)",
+  "recordedAt": "2026-12-28T00:00:00.000Z",
+  "layout": {
+    "outcome": "designed",
+    "message": "",
+    "cabinets": [
+      { "id": "B1", "type": "base", "x": 1800, "z": 305, "width": 600, "depth": 610, "height": 870, "elevation": 0 },
+      { "id": "B2", "type": "base", "x": 3895, "z": 1030, "width": 610, "depth": 600, "height": 870, "elevation": 0, "rotationDeg": 0 }
+    ],
+    "assets": []
+  }
+}
